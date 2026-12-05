@@ -2,6 +2,29 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- **`CheckpointStore.list_trace_ids()`** —— 把「列举已存轨迹」提升为存储层的正式能力：`InMemory` / `File` / `SQLite` 均已实现，`Redis` / `PostgreSQL` 补齐 `limit` / `offset` 分页。基类默认实现抛 `NotImplementedError`，不支持列举的第三方存储可以显式拒绝而不是静默返回空列表。
+- **`RunTrace.from_checkpoint()`** —— 从持久化 Checkpoint 还原出 `RunTrace`（工具步骤转 span，答案取最后一条 assistant 消息），使「断点数据」可直接进轨迹查看器 / 合并器。
+- **顶层补导出核心模型** —— `Context` / `Role` / `Step` / `StepStatus` / `ToolCall` 之前只能从 `morainet.core` 拿到，而 `AgentResult.steps` 返回的正是 `Step`，用户写类型注解时被迫下钻子包；现与 `Agent` / `Message` / `Usage` 一起从顶层导出。
+- **CLI `morainet trace export --from-store`** 真正可用 —— 原先是 `FIXME` 占位，现支持 `sqlite` / `file` / `redis` / `postgres` 四种存储，新增 `--limit`（`0` 表示全部），导出格式与 `trace merge` 兼容。
+
+### 修复
+
+- **覆盖率门禁形同虚设**：`fail_under` 长期停在 `44`，而实测覆盖率已达 **87.9%**（v1.4 新模块补测后早已追平）。门禁上调到 `80`，真正起到拦截作用 —— 这是「44 → 55 → 70 阶梯回升」路线图的实际落点。
+- **`mypy morainet` 报错**：`multimodal/provider_adapter.py:407` 一行上叠了两个 `# type: ignore`，新版 mypy 直接判为语法错误，CI 的类型检查步骤会红。已合并为一条。
+- **顶层导出缺漏**：`SummarizingMemory` 与 `Tier` 列在 `morainet.__all__` 中却未在顶层导入，`from morainet import SummarizingMemory` 会抛 `ImportError`（README 已把它当特性宣传）。已补导入。
+- **`list_trace_ids` 签名不一致**：Redis 版把 `pattern` 作为第一个位置参数，与 Postgres 的 `limit/offset` 冲突，调用方无法统一。`pattern` 改为 keyword-only，位置参数统一为 `limit, offset`。**破坏性变更**：`store.list_trace_ids("job_*")` 需改为 `store.list_trace_ids(pattern="job_*")`。
+- **文档 API 误写**：`docs/api-reference.md` 中恢复示例用 `agent.resume(cp)`，在 async 上下文里会因事件循环已在运行而失败，改为 `agent.aresume(cp)`；同时修正 Checkpoint 存储参数名（`directory` / `path` / `redis_url`）。
+
+### 测试
+
+- 新增 `tests/test_public_api.py`：校验 `__all__` 中每个名字都可从顶层访问、无重复、无私有名、`import *` 不丢名、`__version__` 与 `pyproject.toml` 一致 —— 防止上述导出缺漏再次发生。
+- 新增 `tests/test_checkpoint_listing.py`：三种本地存储的列举顺序 / 分页 / 覆盖写，以及基类的 `NotImplementedError` 契约。
+- `tests/test_cli.py`：用真实 SQLite 存储替换 `--from-store` 的占位断言，覆盖导出内容、`--limit`、空库存、缺 `--store-path`。
+
 ## [1.4.0] - 2026-08-29
 
 当前开发版本。版本号对齐到实际代码量级（多模态 / 分布式 / 工程治理等模块已落地）。

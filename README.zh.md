@@ -37,7 +37,7 @@ Morainet AI 是一套 **Agent 运行时内核**：用统一的接口驱动任意
 
 | | Morainet 的取舍 |
 | --- | --- |
-| **轻量内核** | 核心包不强依赖任何 LLM SDK（约 3000 行）；厂商依赖走可选 extras |
+| **轻量内核** | 不硬依赖任何 LLM SDK（`core/` 约 470 行）；厂商依赖走可选 extras |
 | **零厂商锁定** | 统一 Provider 抽象，一行切换 OpenAI / Claude / Gemini / Ollama / DeepSeek |
 | **类型安全** | 全程 Pydantic v2 + `mypy --strict`，IDE 友好、可静态检查 |
 | **易嵌入** | 库优先，可直接塞进现有后端服务，无强框架约束 |
@@ -247,7 +247,7 @@ GitHub Actions 在 Python 3.11 / 3.12 上运行上述检查。详见 [`CONTRIBUT
 **v1.4**（当前，代码完整）：多模态（图片/音频内容 · 视觉/OCR/图表/语音工具 · 多模态 RAG）· 分布式（任务队列 · DAG 调度 · 集群与分片 · 负载均衡 · 分布式 Checkpoint）· Redis/PostgreSQL Checkpoint Store · CLI + 本地调试面板。
 
 后续方向（详见 [`docs/architecture-v1.4.md`](docs/architecture-v1.4.md)）：
-- 覆盖率门禁回升到 70%+（新模块补测）
+- 覆盖率门禁已从 44% 上调至 80%（实测 87.9%），下一步补齐依赖外部服务的低位模块
 - 真实 key 跑通全部 `pytest -m live` 端点
 - 分布式模块生产加固（队列持久化/重试、集群故障转移场景）
 - 按能力域重构 docs/wiki

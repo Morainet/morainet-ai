@@ -20,7 +20,7 @@
 
 ## 1. 实现状态总览
 
-截至 v1.4，代码约 1.2 万行（不含测试），单测 650+，`ruff` + `mypy --strict` 全绿，覆盖率门禁暂定为 44%（因新增模块测试滞后，见 §4）。
+截至 v1.4，代码约 2.1 万行（非空非注释约 1.7 万行，不含测试），单测 1200+，`ruff` + `mypy --strict` 全绿，覆盖率实测 **87.9%**，门禁已从占位的 44% 上调到 **80%**（见 §4）。
 
 | 模块 | 实现 | 状态 |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ html = export_mermaid_html(workflow)
 
 | 差距 | 说明 | 影响 |
 | --- | --- | --- |
-| 新模块测试滞后 | `multimodal/`、`distributed/`、`cli/`、`debug_panel/` 尚无专项单测 | 覆盖率 84% → 44%；新模块行为无回归保护 |
+| 覆盖率分布不均 | 整体 87.9%，但 `memory/vector_stores_extended.py`（30%）、`multimodal/provider_adapter.py`（53%）、`debug_panel/server.py`（58%）偏低 —— 都需要真实向量库 / 视觉模型 / 浏览器才能覆盖 | 这几处改动缺回归保护，只能靠 `pytest -m live` 兜底 |
 | 文档滞后 | 上述模块缺少 wiki / 教程 | 用户上手成本高 |
 | 分布式依赖外部服务 | Redis / RabbitMQ 后端、集群拓扑需真实服务验证 | 离线只能覆盖纯内存/单机路径 |
 | 多模态真实模型联调 | 视觉/OCR/语音工具默认 stub，需接真实模型 key 验证 | 示例可跑但产出受限于 stub |
@@ -147,7 +147,7 @@ html = export_mermaid_html(workflow)
 按"投入产出"分组。
 
 ### 5.1 上线就绪（投入小、价值高）
-- **新模块补测**：`tests/test_distributed.py` / `tests/test_multimodal.py` / `tests/test_cli.py`，覆盖率门禁 44 → 55 → 70 阶梯回升。
+- **覆盖率补齐短板**：整体 87.9%，门禁已上调到 80%；剩下要补的是依赖外部服务的低位模块（向量库扩展 / 多模态适配器 / 调试面板）。
 - **真端点联调全绿**：用各家 key 跑 `pytest -m live`，验证多模态适配器 + 分布式真实后端。
 - **发布验证**：走通 PyPI 稳定版 + 预发布（`publish-pre-release.yml`）双链路。
 

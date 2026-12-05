@@ -643,9 +643,9 @@ from morainet.persistence import Checkpoint
 | Store | Import | Key Parameter |
 |-------|--------|---------------|
 | `InMemoryCheckpointStore` | `from morainet.persistence import InMemoryCheckpointStore` | — |
-| `FileCheckpointStore` | `from morainet.persistence import FileCheckpointStore` | `path` |
-| `SQLiteCheckpointStore` | `from morainet.persistence import SQLiteCheckpointStore` | `db_path` |
-| `RedisCheckpointStore` | `from morainet.persistence import RedisCheckpointStore` | `url` |
+| `FileCheckpointStore` | `from morainet.persistence import FileCheckpointStore` | `directory` |
+| `SQLiteCheckpointStore` | `from morainet.persistence import SQLiteCheckpointStore` | `path` |
+| `RedisCheckpointStore` | `from morainet.persistence import RedisCheckpointStore` | `redis_url` |
 | `PostgresCheckpointStore` | `from morainet.persistence import PostgresCheckpointStore` | `dsn` |
 
 ```python
@@ -656,9 +656,31 @@ agent = Agent(provider=..., checkpoint_store=store)
 
 result = await agent.arun("Long task...")
 
-# Resume after crash
+# Resume after crash (aresume inside async code, resume from sync code)
 cp = await store.load(result.trace_id)
-resumed = await agent.resume(cp)
+resumed = await agent.aresume(cp)
+```
+
+### Listing Stored Traces
+
+Every built-in store implements `list_trace_ids(limit=100, offset=0)` — most
+recent first, `limit=None` for "no limit":
+
+```python
+for trace_id in await store.list_trace_ids(limit=20):
+    cp = await store.load(trace_id)
+```
+
+`RedisCheckpointStore` additionally takes a keyword-only `pattern="job_*"` glob.
+Stores that cannot enumerate raise `NotImplementedError` rather than returning
+an empty list.
+
+From the shell, the same capability backs `morainet trace export`:
+
+```bash
+morainet trace export --from-store sqlite --store-path ./morainet_checkpoints.db
+morainet trace export --from-store redis --store-path redis://localhost:6379/0 --limit 0
+morainet trace merge traces/trace_*.json -o merged.json
 ```
 
 ---

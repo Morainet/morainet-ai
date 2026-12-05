@@ -37,7 +37,7 @@ It is not a chatbot product, nor a ready-made solution for a specific vertical; 
 
 | | Morainet's trade-offs |
 |: --- | --- |
-| **Lightweight kernel** | Core package has no hard LLM SDK dependency (~3000 lines); vendor deps go into optional extras |
+| **Lightweight kernel** | No hard LLM SDK dependency (`core/` is ~470 lines); vendor deps go into optional extras |
 | **Zero vendor lock-in** | Unified Provider abstraction — switch between OpenAI / Claude / Gemini / Ollama / DeepSeek in one line |
 | **Type-safe** | Pydantic v2 + `mypy --strict` throughout, IDE-friendly and statically checkable |
 | **Easy to embed** | Library-first, drop into any existing backend service with no framework constraints |
@@ -247,7 +247,7 @@ GitHub Actions runs the above checks on Python 3.11 / 3.12. See [`CONTRIBUTING.m
 **v1.4** (current, code-complete): Multimodal (image/audio parts · vision/OCR/chart/speech tools · multimodal RAG) · Distributed (task queue · DAG scheduling · cluster & sharding · load balancing · distributed checkpoint) · Redis/PostgreSQL checkpoint stores · CLI + local debug panel.
 
 Upcoming (see [`docs/architecture-v1.4.md`](docs/architecture-v1.4.md)):
-- Raise coverage gate back toward 70%+ (new module tests)
+- Coverage gate raised from 44% to 80% (measured 87.9%); next, the modules that need external services
 - Verify all `pytest -m live` endpoints green with real keys
 - Distributed module production hardening (queue persistence/retry, cluster failover scenarios)
 - Full docs/wiki rewrite organized by capability area
