@@ -80,7 +80,10 @@ omit = ["morainet/mcp/client.py"]  # stdio transport needs a live server
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 44
+# Measured 87.9% locally after the v1.4 module test backfill; the old 44% gate
+# was a placeholder set while those modules were untested. Keep a ~8pt buffer
+# for platform variance.
+fail_under = 80
 
 [tool.ruff]
 line-length = 100

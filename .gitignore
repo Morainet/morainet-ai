@@ -23,4 +23,5 @@ venv/
 
 # IDE / coverage artifacts
 .codebuddy/
+.workbuddy/
 .coverage
