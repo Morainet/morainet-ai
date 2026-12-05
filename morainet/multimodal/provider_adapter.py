@@ -404,7 +404,7 @@ class MultimodalAdapter:
                 # Collect images
                 ollama_images: list[str] = []
                 for item in m.content:  # type: ignore[union-attr]
-                    if item.get("type") in ("image_url", "image"):  # type: ignore[union-attr,operator]  # type: ignore[union-attr]
+                    if item.get("type") in ("image_url", "image"):  # type: ignore[union-attr,operator]
                         img = item.get("image_url", {})  # type: ignore[union-attr]
                         if isinstance(img, dict):
                             url = img.get("url", "")
