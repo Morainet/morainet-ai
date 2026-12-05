@@ -18,6 +18,7 @@ from morainet.observability.hooks import Hook
 if TYPE_CHECKING:
     from morainet.core.context import Context
     from morainet.core.models import AgentResult, ChatResponse, Step
+    from morainet.persistence.checkpoint import Checkpoint
 
 
 class Span(BaseModel):
@@ -39,6 +40,43 @@ class RunTrace(BaseModel):
     final_answer: str = ""
     node_id: str = ""      # the node that ran this trace
     workflow_id: str = ""  # if part of a distributed workflow
+
+    @classmethod
+    def from_checkpoint(cls, checkpoint: "Checkpoint", node_id: str = "") -> "RunTrace":
+        """Rebuild a trace from a persisted :class:`Checkpoint`.
+
+        Checkpoints record conversation state, not timings, so tool steps become
+        zero-duration spans and ``total_ms`` stays 0 — enough to feed the trace
+        viewer / merger after the fact, not to profile the run.
+
+        Imported lazily to keep ``observability`` free of a hard dependency on
+        the persistence layer.
+        """
+        from morainet.core.models import Role
+
+        answer = ""
+        for message in reversed(checkpoint.messages):
+            if message.role is Role.ASSISTANT and isinstance(message.content, str):
+                answer = message.content
+                break
+
+        spans = [
+            Span(
+                kind="tool",
+                name=step.description,
+                detail=step.status.value,
+                node_id=node_id,
+            )
+            for step in checkpoint.steps
+        ]
+        return cls(
+            trace_id=checkpoint.trace_id,
+            query=checkpoint.query,
+            spans=spans,
+            total_tokens=checkpoint.usage.total_tokens,
+            final_answer=answer,
+            node_id=node_id,
+        )
 
 
 class DistributedRunTrace(BaseModel):

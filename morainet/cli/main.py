@@ -13,6 +13,7 @@ workflow    Visualize workflow DAGs (mermaid / dot / interactive HTML).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import inspect
 import json
@@ -171,6 +172,51 @@ def cmd_trace(args: argparse.Namespace) -> None:
         print("Usage: morainet trace {export|merge|inspect} [...]")
 
 
+def _build_checkpoint_store(store_type: str, store_target: str | None) -> Any:
+    """Build a checkpoint store from a CLI ``--from-store`` value.
+
+    ``store_target`` doubles as directory (file), database path (sqlite), or
+    connection URL (redis / postgres).
+    """
+    from morainet import (
+        FileCheckpointStore,
+        PostgresCheckpointStore,
+        RedisCheckpointStore,
+        SQLiteCheckpointStore,
+    )
+
+    if store_type == "sqlite":
+        return SQLiteCheckpointStore(store_target or "morainet_checkpoints.db")
+    if store_type == "file":
+        if not store_target:
+            raise ValueError("--store-path is required for the file store")
+        return FileCheckpointStore(store_target)
+    if store_type == "redis":
+        return RedisCheckpointStore(store_target or "redis://localhost:6379/0")
+    if store_type == "postgres":
+        return PostgresCheckpointStore(store_target or "postgresql://localhost:5432/morainet")
+    raise ValueError(
+        f"unknown store type: {store_type!r} (expected sqlite / file / redis / postgres)"
+    )
+
+
+async def _load_checkpoints(store: Any, limit: int | None) -> list[Any]:
+    """List trace ids, load each checkpoint, and always close the store."""
+    try:
+        checkpoints = []
+        for trace_id in await store.list_trace_ids(limit=limit):
+            checkpoint = await store.load(trace_id)
+            if checkpoint is not None:
+                checkpoints.append(checkpoint)
+        return checkpoints
+    finally:
+        close = getattr(store, "close", None)
+        if close is not None:
+            outcome = close()
+            if inspect.isawaitable(outcome):
+                await outcome
+
+
 def cmd_trace_export(args: argparse.Namespace) -> None:
     """Export run traces to JSON from a checkpoint store or trace file."""
     output_dir = Path(args.output_dir)
@@ -182,25 +228,31 @@ def cmd_trace_export(args: argparse.Namespace) -> None:
         if not isinstance(traces, list):
             traces = [traces]
     elif args.from_store:
-        # Read from checkpoint store
-        from morainet.config import settings
-        store_type = args.from_store
-        if store_type == "sqlite":
-            from morainet import SQLiteCheckpointStore
-            _store = SQLiteCheckpointStore()
-        elif store_type == "file":
-            from morainet import FileCheckpointStore
-            _store = FileCheckpointStore(args.store_path or getattr(settings, 'checkpoint_file', ''))  # type: ignore[assignment]
-        elif store_type == "redis":
-            from morainet import RedisCheckpointStore
-            _store = RedisCheckpointStore()  # type: ignore[assignment]
-        else:
-            print(f"Unknown store type: {store_type}")
+        from morainet.observability.trace import RunTrace
+
+        try:
+            store = _build_checkpoint_store(args.from_store, args.store_path)
+        except ValueError as exc:
+            print(f"Error: {exc}")
             return
 
-        # FIXME: actual store listing not implemented yet; placeholder
-        print(f"Exporting from {store_type} store — feature under development")
-        return
+        # --limit 0 means "everything"; the store default caps at 100.
+        limit = None if args.limit == 0 else args.limit
+        try:
+            checkpoints = asyncio.run(_load_checkpoints(store, limit))
+        except NotImplementedError as exc:
+            print(f"Error: {exc}")
+            return
+        except ImportError as exc:
+            print(f"Error: {exc}")
+            return
+
+        if not checkpoints:
+            print(f"No checkpoints found in {args.from_store} store.")
+            return
+
+        traces = [RunTrace.from_checkpoint(cp).model_dump() for cp in checkpoints]
+        print(f"Loaded {len(traces)} checkpoint(s) from {args.from_store} store")
     else:
         # Run a demo and export
         from morainet import Agent, MockProvider, TraceCollector
@@ -572,8 +624,21 @@ def main(argv: list[str] | None = None) -> None:
     p_trace.add_argument("--output", "-o", help="Output file")
     p_trace.add_argument("--output-dir", default="traces/", help="Output directory for export")
     p_trace.add_argument("--from-file", help="Read traces from JSON file")
-    p_trace.add_argument("--from-store", help="Read traces from checkpoint store (sqlite/file/redis)")
-    p_trace.add_argument("--store-path", help="Path for file-based checkpoint store")
+    p_trace.add_argument(
+        "--from-store",
+        choices=["sqlite", "file", "redis", "postgres"],
+        help="Read traces from a checkpoint store",
+    )
+    p_trace.add_argument(
+        "--store-path",
+        help="Store target: file dir (file), db path (sqlite), URL (redis/postgres)",
+    )
+    p_trace.add_argument(
+        "--limit",
+        type=int,
+        default=100,
+        help="Max checkpoints to export with --from-store (0 = all)",
+    )
     p_trace.add_argument("files", nargs="*", help="Trace files for merge/inspect")
     p_trace.add_argument("file", nargs="?", help="File for inspect")
 

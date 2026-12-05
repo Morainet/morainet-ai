@@ -5,6 +5,7 @@ point. All runs use the offline MockProvider or in-memory fakes — no network
 or API keys required.
 """
 
+import asyncio
 import io
 import json
 import sys
@@ -28,6 +29,8 @@ from morainet.cli.main import (
     cmd_workflow,
     main,
 )
+from morainet.core.models import Message, Step, StepStatus, Usage
+from morainet.persistence.checkpoint import Checkpoint, SQLiteCheckpointStore
 
 
 # ---------------------------------------------------------------------------
@@ -258,10 +261,12 @@ class TestCmdBatch:
 # ---------------------------------------------------------------------------
 
 
-def _trace_export_args(outdir, from_file=None, from_store=None, store_path=None) -> SimpleNamespace:
+def _trace_export_args(
+    outdir, from_file=None, from_store=None, store_path=None, limit=100
+) -> SimpleNamespace:
     return SimpleNamespace(
         output_dir=str(outdir), from_file=from_file,
-        from_store=from_store, store_path=store_path,
+        from_store=from_store, store_path=store_path, limit=limit,
     )
 
 
@@ -299,19 +304,77 @@ class TestCmdTraceExport:
         data = json.loads(files[0].read_text(encoding="utf-8"))
         assert data[0]["trace_id"] == "tr-1"
 
-    def test_from_store_placeholder(self, tmp_path, monkeypatch, capsys) -> None:
-        class FakeStore:
-            pass
-
-        monkeypatch.setattr("morainet.SQLiteCheckpointStore", FakeStore)
-        outdir = tmp_path / "traces"
-        cmd_trace_export(_trace_export_args(outdir, from_store="sqlite"))
-        assert "feature under development" in capsys.readouterr().out
-
-    def test_unknown_store(self, tmp_path, capsys) -> None:
+    def test_from_store_unknown(self, tmp_path, capsys) -> None:
         outdir = tmp_path / "traces"
         cmd_trace_export(_trace_export_args(outdir, from_store="mongo"))
-        assert "Unknown store type: mongo" in capsys.readouterr().out
+        assert "unknown store type" in capsys.readouterr().out.lower()
+
+    def test_from_store_file_requires_path(self, tmp_path, capsys) -> None:
+        outdir = tmp_path / "traces"
+        cmd_trace_export(_trace_export_args(outdir, from_store="file"))
+        assert "--store-path is required" in capsys.readouterr().out
+
+    def test_from_store_empty(self, tmp_path, capsys) -> None:
+        outdir = tmp_path / "traces"
+        db = tmp_path / "cp.db"
+        cmd_trace_export(_trace_export_args(outdir, from_store="sqlite", store_path=str(db)))
+        assert "No checkpoints found" in capsys.readouterr().out
+
+    def test_from_store_sqlite_exports_checkpoints(self, tmp_path, capsys) -> None:
+        db = tmp_path / "cp.db"
+        store = SQLiteCheckpointStore(str(db))
+        try:
+            for trace_id in ("tr-1", "tr-2"):
+                asyncio.run(
+                    store.save(
+                        Checkpoint(
+                            trace_id=trace_id,
+                            query=f"query-{trace_id}",
+                            messages=[Message.user("hi"), Message.assistant(f"answer-{trace_id}")],
+                            steps=[
+                                Step(
+                                    index=0,
+                                    description="search",
+                                    status=StepStatus.SUCCESS,
+                                ),
+                            ],
+                            usage=Usage(total_tokens=7),
+                        )
+                    )
+                )
+        finally:
+            store.close()
+
+        outdir = tmp_path / "traces"
+        cmd_trace_export(_trace_export_args(outdir, from_store="sqlite", store_path=str(db)))
+        out = capsys.readouterr().out
+        assert "Loaded 2 checkpoint(s)" in out
+
+        data = json.loads(next(outdir.glob("trace_*.json")).read_text(encoding="utf-8"))
+        assert {t["trace_id"] for t in data} == {"tr-1", "tr-2"}
+        trace = next(t for t in data if t["trace_id"] == "tr-1")
+        assert trace["query"] == "query-tr-1"
+        assert trace["final_answer"] == "answer-tr-1"
+        assert trace["total_tokens"] == 7
+        assert [s["name"] for s in trace["spans"]] == ["search"]
+
+    def test_from_store_respects_limit(self, tmp_path, capsys) -> None:
+        db = tmp_path / "cp.db"
+        store = SQLiteCheckpointStore(str(db))
+        try:
+            for trace_id in ("a", "b", "c"):
+                asyncio.run(store.save(Checkpoint(trace_id=trace_id, query="q")))
+        finally:
+            store.close()
+
+        outdir = tmp_path / "traces"
+        cmd_trace_export(
+            _trace_export_args(outdir, from_store="sqlite", store_path=str(db), limit=2)
+        )
+        data = json.loads(next(outdir.glob("trace_*.json")).read_text(encoding="utf-8"))
+        assert len(data) == 2
+        # newest first
+        assert [t["trace_id"] for t in data] == ["c", "b"]
 
 
 class TestCmdTraceMerge:
