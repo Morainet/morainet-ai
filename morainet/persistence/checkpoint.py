@@ -46,6 +46,19 @@ class CheckpointStore(ABC):
     @abstractmethod
     async def load(self, trace_id: str) -> Checkpoint | None: ...
 
+    async def list_trace_ids(self, limit: int | None = 100, offset: int = 0) -> list[str]:
+        """Enumerate stored trace ids, most recent first.
+
+        This is an optional capability: a store that cannot enumerate raises
+        ``NotImplementedError`` so callers (e.g. the CLI) can degrade
+        gracefully instead of guessing at a backend's internals.
+
+        ``limit=None`` means "no limit"; ``offset`` skips the newest entries.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support listing trace ids"
+        )
+
 
 class InMemoryCheckpointStore(CheckpointStore):
     def __init__(self) -> None:
@@ -56,6 +69,11 @@ class InMemoryCheckpointStore(CheckpointStore):
 
     async def load(self, trace_id: str) -> Checkpoint | None:
         return self._data.get(trace_id)
+
+    async def list_trace_ids(self, limit: int | None = 100, offset: int = 0) -> list[str]:
+        # Newest first: dicts keep insertion order, so reverse it.
+        ids = list(reversed(self._data))
+        return ids[offset:] if limit is None else ids[offset : offset + limit]
 
 
 class FileCheckpointStore(CheckpointStore):
@@ -78,6 +96,15 @@ class FileCheckpointStore(CheckpointStore):
         if not path.exists():
             return None
         return Checkpoint.model_validate_json(path.read_text(encoding="utf-8"))
+
+    async def list_trace_ids(self, limit: int | None = 100, offset: int = 0) -> list[str]:
+        files = sorted(
+            self.directory.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        ids = [p.stem for p in files]
+        return ids[offset:] if limit is None else ids[offset : offset + limit]
 
 
 class SQLiteCheckpointStore(CheckpointStore):
@@ -107,6 +134,18 @@ class SQLiteCheckpointStore(CheckpointStore):
             return Checkpoint.model_validate_json(row[0]) if row else None
 
         return await asyncio.to_thread(_load)
+
+    async def list_trace_ids(self, limit: int | None = 100, offset: int = 0) -> list[str]:
+        """Most recently written first (SQLite rowid order is insertion order)."""
+
+        def _list() -> list[str]:
+            rows = self._conn.execute(
+                "SELECT trace_id FROM checkpoints ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                (-1 if limit is None else limit, offset),
+            ).fetchall()
+            return [r[0] for r in rows]
+
+        return await asyncio.to_thread(_list)
 
     def close(self) -> None:
         self._conn.close()

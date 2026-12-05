@@ -101,7 +101,16 @@ async def test_redis_list_trace_ids_pattern():
     store, _ = _redis()
     await store.save(_checkpoint("job_1"))
     await store.save(_checkpoint("other"))
-    assert await store.list_trace_ids("job_*") == ["job_1"]
+    assert await store.list_trace_ids(pattern="job_*") == ["job_1"]
+
+
+async def test_redis_list_trace_ids_pages():
+    store, _ = _redis()
+    for name in ("c", "a", "b"):
+        await store.save(_checkpoint(name))
+    assert await store.list_trace_ids(limit=2) == ["a", "b"]
+    assert await store.list_trace_ids(limit=2, offset=2) == ["c"]
+    assert await store.list_trace_ids(limit=None) == ["a", "b", "c"]
 
 
 async def test_redis_close():
@@ -214,6 +223,14 @@ async def test_postgres_list_trace_ids():
     store, pool = _pg()
     pool.result_rows = [("a",), ("b",)]
     assert await store.list_trace_ids() == ["a", "b"]
+
+
+async def test_postgres_list_trace_ids_no_limit_passes_null():
+    store, pool = _pg()
+    await store.list_trace_ids(limit=None, offset=5)
+    sql, params = pool.executed[-1]
+    assert "LIMIT %s OFFSET %s" in sql
+    assert params == (None, 5)
 
 
 async def test_postgres_cleanup_older_than():

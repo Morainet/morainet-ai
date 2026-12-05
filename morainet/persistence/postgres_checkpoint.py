@@ -121,8 +121,8 @@ class PostgresCheckpointStore(CheckpointStore):
             )
             return result.rowcount is not None and result.rowcount > 0
 
-    async def list_trace_ids(self, limit: int = 100, offset: int = 0) -> list[str]:
-        """List trace_ids ordered by most recent first."""
+    async def list_trace_ids(self, limit: int | None = 100, offset: int = 0) -> list[str]:
+        """List trace_ids ordered by most recent first (``limit=None`` = no limit)."""
         pool = await self._ensure_pool()
         async with pool.connection() as conn:
             rows = await (

@@ -75,11 +75,22 @@ class RedisCheckpointStore(CheckpointStore):
         deleted = await self.client.delete(key)
         return bool(deleted)
 
-    async def list_trace_ids(self, pattern: str = "*") -> list[str]:
-        """List all trace_ids matching the glob pattern."""
+    async def list_trace_ids(
+        self,
+        limit: int | None = 100,
+        offset: int = 0,
+        *,
+        pattern: str = "*",
+    ) -> list[str]:
+        """List trace_ids, sorted for determinism.
+
+        ``pattern`` (keyword-only) filters keys with a Redis glob, e.g.
+        ``pattern="job_*"``. ``limit``/``offset`` page the result.
+        """
         keys: list[str] = await self.client.keys(f"{self._key_prefix}{pattern}")
         prefix_len = len(self._key_prefix)
-        return [k[prefix_len:] for k in keys]
+        ids = sorted(k[prefix_len:] for k in keys)
+        return ids[offset:] if limit is None else ids[offset : offset + limit]
 
     async def close(self) -> None:
         if self._client is not None:
