@@ -111,18 +111,42 @@ morainet eval run --provider openai:gpt-4o-mini --repeat 5
 Expect some tasks to go red — a real model will not always answer the way a
 script did. That is the signal you want, but only for tasks that are *probes*.
 
-Eight scenarios assert on the exact tool calls a script emits (two calls in one
-turn, a tool that raises, a model that loops forever, the mock's `[mock]` echo).
-They carry `scripted_only=True` and are **skipped**, not failed, once a real
-provider is in play: "the model behaved differently than the script" is not a
-framework defect. The report lists them separately and keeps them out of the
-pass-rate denominator, so the number stays meaningful.
+### Deterministic scaffolding, real model
 
-The remaining seven are genuine capability probes: single tool call, token
-budget, memory injection, RAG recall, checkpoint resume, DAG layering, agent
-delegation. If `memory/rag-recall` fails on a real model, retrieval is not
-feeding the prompt — that is a real bug, and no scripted test would ever show
-it.
+Several scenarios need the model to *propose* a specific call — a dangerous
+tool, an unregistered tool, two calls in one turn — before the framework path
+under test even runs. Scripting the whole run hides the real model; letting it
+choose makes the assertion flaky.
+
+`ScriptedPrefixProvider` pins only the turns that must be deterministic and
+hands everything after them to the model. So `tools/approval-denied` really does
+ask qwen2.5:3b to call `drop_table`, blocks it, and then lets the model react —
+the safety path is exercised for real, and the check stays stable.
+
+Two tasks remain `scripted_only` and are **skipped** under a real provider:
+`limits/max-steps` and `limits/consecutive-errors` both require the model to
+loop forever, which no real model does. They are framework limit tests; running
+them against a model measures nothing.
+
+Eleven of the thirteen executed tasks do hit the backend. If `memory/rag-recall`
+fails on a real model, retrieval is not feeding the prompt — a real bug no
+scripted test would show.
+
+### Writing checks that survive both modes
+
+Real models retry. A check like "exactly one failed step" is true for a script
+and false the moment the model retries a broken tool. Prefer invariants:
+
+| Fragile | Invariant |
+| --- | --- |
+| `failed_steps(1)` | `failed_steps_at_least(1)` + "every failure names the root cause" |
+| `step_count(2)` | `step_count(2, 8)` (lower bound is the contract) |
+| `cached_steps(1)` | `cache_saves_repeats()` — every repeat after the first is a cache hit |
+| `tool_sequence("a", "b")` | `tool_sequence_prefix("a", "b")` |
+
+The first real-model run failed exactly this way: the model retried the failing
+tool, producing two failed steps where the script produced one. The framework was
+right; the assertion was wrong.
 
 `--provider` accepts `scripted` (default), `ollama:`, `openai:`, `claude:`,
 `gemini:`, `deepseek:`, `qwen:`, `zhipu:`, `moonshot:`, `minimax:`,

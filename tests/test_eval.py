@@ -46,6 +46,35 @@ async def test_scripted_only_tasks_are_skipped_with_real_provider():
     assert expected, "expected some tasks to be scripted-only"
 
 
+async def test_most_tasks_survive_a_real_provider():
+    """The suite must not collapse to a handful of probes under a real model.
+
+    Regression guard: six tasks used to be skipped outright, and a later
+    refactor scripted the *whole* conversation so the model was never called at
+    all. Both look green and measure nothing.
+    """
+    tasks = core_suite()
+    results = await EvalRunner(tasks, provider_factory=lambda: MockProvider()).arun()
+    executed = [r for r in results if not r.skipped]
+    assert len(executed) >= 12, f"only {len(executed)} task(s) actually ran"
+
+
+async def test_scripted_prefix_hands_the_rest_to_the_model():
+    """The scaffolding pins the first turn, then the inner provider takes over."""
+    from morainet.eval.providers import ScriptedPrefixProvider
+
+    inner = RecordingProvider(MockProvider([]))
+    provider = ScriptedPrefixProvider(
+        [_resp('{"pinned": true}')],
+        inner,
+    )
+    agent = Agent(provider=provider)
+    [chunk async for chunk in agent.astream("hello")]
+
+    assert provider._prefix == []          # the scripted turn was consumed
+    assert inner.calls, "inner provider never called after the script ran out"
+
+
 async def test_skipped_runs_are_excluded_from_pass_rate():
     report = build_report(
         "ollama:test",

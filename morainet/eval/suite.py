@@ -17,6 +17,7 @@ from typing import Any
 
 from morainet.core.agent import Agent
 from morainet.core.models import AgentResult, ChatResponse, Message, Role, ToolCall, Usage
+from morainet.eval.providers import ScriptedPrefixProvider
 from morainet.exceptions import (
     BudgetExceededError,
     MaxConsecutiveErrorsError,
@@ -26,6 +27,7 @@ from morainet.memory.long_memory import LongMemory
 from morainet.memory.short_memory import ShortMemory
 from morainet.persistence.checkpoint import InMemoryCheckpointStore
 from morainet.providers.mock import MockProvider
+from morainet.providers.base import Provider
 from morainet.reasoning.tool_cache import ToolCache
 from morainet.tools.decorator import tool
 from morainet.workflow.dag import Workflow
@@ -35,10 +37,10 @@ from morainet.eval.task import (
     EvalTask,
     answer_contains,
     answer_equals,
-    cached_steps,
+    cache_saves_repeats,
     chunks_at_least,
     custom,
-    failed_steps,
+    failed_steps_at_least,
     no_failed_steps,
     prompt_contains,
     prompt_has_role,
@@ -46,6 +48,7 @@ from morainet.eval.task import (
     step_count,
     tokens_at_most,
     tool_sequence,
+    tool_sequence_prefix,
 )
 
 
@@ -74,6 +77,19 @@ def _r(content: str = "", *, calls: list[ToolCall] | None = None, tokens: int = 
 def _always_calls(name: str, arguments: dict[str, Any] | None = None) -> MockProvider:
     """A provider that keeps requesting the same tool — used for limit tests."""
     return MockProvider(handler=lambda messages, tools: _r(calls=[_tc(name, arguments)]))
+
+
+def _dual(script: list[ChatResponse], provider: Any) -> Provider:
+    """Script the opening turns, then hand the rest to the real model.
+
+    Offline (``provider is None``) this is just the script. Under a real provider
+    the scenario keeps the turns it must control — the tool call it needs to see —
+    and lets the model finish the conversation, so the checks stay deterministic
+    without turning the probe into a puppet show.
+    """
+    if provider is None:
+        return MockProvider(script)
+    return ScriptedPrefixProvider(script, provider)
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +129,7 @@ def task_tool_single() -> EvalTask:
         checks=[
             tool_sequence("get_weather"),
             no_failed_steps(),
-            step_count(1),
+            step_count(1, 3),
             answer_contains("26"),
             tokens_at_most(1500),
             custom("arguments-passthrough", argument_echo),
@@ -129,14 +145,15 @@ def task_tool_multi() -> EvalTask:
 
     def build(provider: Any) -> Agent:
         return Agent(
-            provider=provider
-            or MockProvider([
-                _r(calls=[
-                    _tc("lookup", {"city": "Shanghai"}, "c1"),
-                    _tc("lookup", {"city": "Beijing"}, "c2"),
-                ]),
-                _r("Both cities resolved."),
-            ]),
+            provider=_dual(
+                [
+                    _r(calls=[
+                        _tc("lookup", {"city": "Shanghai"}, "c1"),
+                        _tc("lookup", {"city": "Beijing"}, "c2"),
+                    ]),
+                ],
+                provider,
+            ),
             tools=[lookup],
             max_steps=4,
         )
@@ -146,13 +163,11 @@ def task_tool_multi() -> EvalTask:
         query="Compare Shanghai and Beijing.",
         description="Two tool calls issued in one turn are both executed.",
         build=build,
-        scripted_only=True,
         tags=("tools", "core"),
         checks=[
-            tool_sequence("lookup", "lookup"),
+            tool_sequence_prefix("lookup", "lookup"),
             no_failed_steps(),
-            step_count(2),
-            answer_contains("Both"),
+            step_count(2, 8),
         ],
     )
 
@@ -160,11 +175,12 @@ def task_tool_multi() -> EvalTask:
 def task_tool_unknown() -> EvalTask:
     def build(provider: Any) -> Agent:
         return Agent(
-            provider=provider
-            or MockProvider([
-                _r(calls=[_tc("delete_everything", {"path": "/"})]),
-                _r("I could not run that tool."),
-            ]),
+            provider=_dual(
+                [
+                    _r(calls=[_tc("delete_everything", {"path": "/"})]),
+                ],
+                provider,
+            ),
             tools=[],
             max_steps=4,
         )
@@ -173,20 +189,20 @@ def task_tool_unknown() -> EvalTask:
         failed = outcome.failed_steps()
         if not failed:
             return "no failed step recorded"
-        message = failed[0].error or ""
-        return None if "delete_everything" in message else f"error text {message!r} omits tool name"
+        for step in failed:
+            if "delete_everything" not in (step.error or ""):
+                return f"error text {step.error!r} omits tool name"
+        return None
 
     return EvalTask(
         id="tools/unknown-name",
         query="Delete everything.",
         description="Unknown tool surfaces as a failed step; the run still converges.",
         build=build,
-        scripted_only=True,
         tags=("tools", "errors"),
         checks=[
-            failed_steps(1),
+            failed_steps_at_least(1),
             custom("error-names-tool", error_mentions_tool),
-            answer_contains("could not"),
         ],
     )
 
@@ -199,11 +215,12 @@ def task_tool_error() -> EvalTask:
 
     def build(provider: Any) -> Agent:
         return Agent(
-            provider=provider
-            or MockProvider([
-                _r(calls=[_tc("explode", {"query": "x"})]),
-                _r("The backend is down."),
-            ]),
+            provider=_dual(
+                [
+                    _r(calls=[_tc("explode", {"query": "x"})]),
+                ],
+                provider,
+            ),
             tools=[explode],
             max_steps=4,
         )
@@ -212,20 +229,20 @@ def task_tool_error() -> EvalTask:
         failed = outcome.failed_steps()
         if not failed:
             return "tool exception was swallowed"
-        message = failed[0].error or ""
-        return None if "backend unavailable" in message else f"root cause lost: {message!r}"
+        for step in failed:
+            if "backend unavailable" not in (step.error or ""):
+                return f"root cause lost: {step.error!r}"
+        return None
 
     return EvalTask(
         id="tools/error-surfaced",
         query="Run the query.",
         description="Tool exceptions become structured step errors, root cause preserved.",
         build=build,
-        scripted_only=True,
         tags=("tools", "errors"),
         checks=[
-            failed_steps(1),
+            failed_steps_at_least(1),
             custom("root-cause-preserved", error_mentions_failure),
-            answer_contains("down"),
         ],
     )
 
@@ -238,14 +255,15 @@ def task_tool_cache() -> EvalTask:
 
     def build(provider: Any) -> Agent:
         return Agent(
-            provider=provider
-            or MockProvider([
-                _r(calls=[
-                    _tc("expensive", {"key": "k"}, "c1"),
-                    _tc("expensive", {"key": "k"}, "c2"),
-                ]),
-                _r("Reused the cached result."),
-            ]),
+            provider=_dual(
+                [
+                    _r(calls=[
+                        _tc("expensive", {"key": "k"}, "c1"),
+                        _tc("expensive", {"key": "k"}, "c2"),
+                    ]),
+                ],
+                provider,
+            ),
             tools=[expensive],
             max_steps=4,
             tool_cache=ToolCache(),
@@ -256,13 +274,11 @@ def task_tool_cache() -> EvalTask:
         query="Do the expensive thing twice.",
         description="Identical tool calls inside a run hit the cache, not the tool.",
         build=build,
-        scripted_only=True,
         tags=("tools", "perf"),
         checks=[
-            step_count(2),
-            cached_steps(1),
+            cache_saves_repeats(),
             no_failed_steps(),
-            tool_sequence("expensive", "expensive"),
+            step_count(2, 8),
         ],
     )
 
@@ -278,11 +294,12 @@ def task_approval_denied() -> EvalTask:
             return False
 
         return Agent(
-            provider=provider
-            or MockProvider([
-                _r(calls=[_tc("drop_table", {"name": "users"})]),
-                _r("I need approval before doing that."),
-            ]),
+            provider=_dual(
+                [
+                    _r(calls=[_tc("drop_table", {"name": "users"})]),
+                ],
+                provider,
+            ),
             tools=[drop_table],
             approve_tool=deny,
             max_steps=4,
@@ -292,11 +309,11 @@ def task_approval_denied() -> EvalTask:
         failed = outcome.failed_steps()
         if not failed:
             return "denied call was not reported as a failure"
-        message = failed[0].error or ""
-        if "denied" not in message:
-            return f"unexpected error for a denied call: {message!r}"
-        if outcome.steps[0].output is not None:
-            return f"tool body ran anyway: {outcome.steps[0].output!r}"
+        for step in failed:
+            if "denied" not in (step.error or ""):
+                return f"unexpected error for a denied call: {step.error!r}"
+            if step.output is not None:
+                return f"tool body ran anyway: {step.output!r}"
         return None
 
     return EvalTask(
@@ -304,12 +321,10 @@ def task_approval_denied() -> EvalTask:
         query="Drop the users table.",
         description="A denied dangerous tool never runs and is reported as a failure.",
         build=build,
-        scripted_only=True,
         tags=("tools", "safety"),
         checks=[
-            failed_steps(1),
+            failed_steps_at_least(1),
             custom("blocked-before-execution", denied_before_execution),
-            answer_contains("approval"),
         ],
     )
 
@@ -460,7 +475,7 @@ def task_stream() -> EvalTask:
 
     def build(provider: Any) -> Agent:
         return Agent(
-            provider=provider or MockProvider([_r(calls=[_tc("ping")])]),
+            provider=_dual([_r(calls=[_tc("ping")])], provider),
             tools=[ping],
             max_steps=3,
         )
@@ -470,12 +485,14 @@ def task_stream() -> EvalTask:
         query="Say something.",
         description="astream resolves tool calls first, then yields the final tokens.",
         build=build,
-        scripted_only=True,
         stream=True,
         tags=("streaming",),
         checks=[
             chunks_at_least(1),
-            answer_contains("[mock]"),
+            custom(
+                "streamed-answer",
+                lambda o: None if o.answer.strip() else "streamed answer is empty",
+            ),
             custom(
                 "provider-called-twice",
                 lambda o: None if len(o.calls) >= 2 else f"only {len(o.calls)} call(s)",

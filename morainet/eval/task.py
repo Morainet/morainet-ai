@@ -116,6 +116,18 @@ def failed_steps(count: int) -> Check:
     return Check(f"failed-steps-{count}", _check)
 
 
+def failed_steps_at_least(count: int) -> Check:
+    """Lower bound only: a real model may retry a failing tool."""
+
+    def _check(outcome: EvalOutcome) -> str | None:
+        actual = len(outcome.failed_steps())
+        if actual < count:
+            return f"expected at least {count} failed step(s), got {actual}"
+        return None
+
+    return Check(f"failed-steps>={count}", _check)
+
+
 def step_count(low: int, high: int | None = None) -> Check:
     upper = low if high is None else high
 
@@ -136,6 +148,39 @@ def tool_sequence(*names: str) -> Check:
         return None
 
     return Check(f"tool-sequence{list(names)}", _check)
+
+
+def tool_sequence_prefix(*names: str) -> Check:
+    """First N calls must match; anything the model does afterwards is its call."""
+
+    def _check(outcome: EvalOutcome) -> str | None:
+        actual = outcome.tool_names()[: len(names)]
+        if actual != list(names):
+            return f"first {len(names)} call(s) were {actual}, expected {list(names)}"
+        return None
+
+    return Check(f"tool-prefix{list(names)}", _check)
+
+
+def cache_saves_repeats() -> Check:
+    """Every call after the first identical one must be served from cache.
+
+    Written as an invariant rather than a count: a scripted run makes two calls
+    and gets one cache hit, a real model may make three and must get two. Pinning
+    "exactly one" turned model retries into false failures.
+    """
+
+    def _check(outcome: EvalOutcome) -> str | None:
+        calls = len(outcome.steps)
+        if calls < 2:
+            return f"need at least 2 calls to prove caching, saw {calls}"
+        cached = len(outcome.cached_steps())
+        expected = calls - 1
+        if cached != expected:
+            return f"{cached} cache hit(s) across {calls} calls, expected {expected}"
+        return None
+
+    return Check("cache-saves-repeats", _check)
 
 
 def tool_called(name: str, times: int | None = None) -> Check:
