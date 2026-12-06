@@ -25,6 +25,16 @@
 
 ### 修复
 
+- **Gemini 多模态适配器三处错误**：
+  - `functionResponse.name` 填的是 **tool_call_id** 而不是函数名 —— Gemini 按名字匹配工具结果，填 id 等于把工具返回值挂空；
+  - `fileData` 缺 `mimeType`，Gemini 要求二者成对出现；
+  - 音频 / 附件在没有二进制载荷时被发成 `inlineData: {"data": ""}`（API 直接拒绝），同时 **音频转写文本被丢弃**。现改为降级成文本。
+- **`_extract_text` 静默丢弃内容**：未知 part 类型与 `image_base64` 都不留痕迹，导致 Ollama / 通用适配器把「图存在」这件事整个丢掉。现在未知类型留 `[unsupported content part: …]`，base64 图片留 `[Image]`。
+- **Ollama 适配器重复表达同一张图**：新增的占位符让「已原生携带的图」在正文里又多一个 `[Image]`，模型会看到两遍。改为每个图像要么进 `images`、要么留占位符，互斥。
+- **调试面板路由三处**：
+  - 静态文件用 `str.startswith` 做包含判断 —— `…/static` 是 `…/static_evil` 的字符串前缀，**兄弟目录可被读取**；改用 `Path.is_relative_to`；
+  - 非 `GET` 请求落到读接口会返回 200 数据（POST /api/summary 正常返回统计），改为 405 + `Allow`；
+  - `/api/events` 用无边界 `startswith`，`/api/eventsfoo` 也能命中，改为精确前缀。
 - **评测捕获中止前的步骤**：`EvalOutcome.steps` 改为由 `_StepRecorder` hook 实时记录，而不是从 `AgentResult` 反推。真模型对失败工具会一直重试直到 `MaxStepsExceededError`，此时没有 `AgentResult`，旧实现看到空步骤列表就把正确的中止判成框架缺陷（长跑里 9 次假红）。
 - **`FaissStore` 实际从未可用**（四个独立缺陷，全部由新的一致性测试暴露）：
   - `upsert` 用关键字参数调用 `index.add(embeddings=...)`，而 FAISS 只接受位置参数 → 每次写入都抛 `TypeError`；

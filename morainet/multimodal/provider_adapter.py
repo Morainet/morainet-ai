@@ -37,6 +37,25 @@ def _is_multimodal(content: Any) -> bool:
     return isinstance(content, list) and len(content) > 0
 
 
+_MIME_BY_SUFFIX = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+}
+
+
+def _guess_mime_type(url: str, default: str = "application/octet-stream") -> str:
+    """Best-effort mime type from a URL/path suffix (Gemini needs one with fileData)."""
+    path = url.split("?", 1)[0].split("#", 1)[0]
+    suffix = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    return _MIME_BY_SUFFIX.get(f".{suffix}", default)
+
+
 def _extract_images(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Extract image parts from a content list."""
     images: list[dict[str, Any]] = []
@@ -51,19 +70,28 @@ def _extract_images(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _extract_text(content: list[dict[str, Any]]) -> str:
-    """Extract concatenated text from a content list."""
+    """Flatten a content list into text for vendors that cannot carry parts.
+
+    Every part leaves a trace: an image becomes ``[Image]``, an audio clip falls
+    back to its transcript, an attachment to its name. A part type the framework
+    does not know yet is marked rather than dropped — silently discarding content
+    a caller supplied is the worst of the available failures.
+    """
     parts: list[str] = []
     for item in content:
-        if item.get("type") == "text":
+        kind = item.get("type", "text")
+        if kind == "text":
             parts.append(item.get("text", ""))
-        elif item.get("type") in ("image_url", "image"):
+        elif kind in ("image_url", "image", "image_base64"):
             parts.append("[Image]")
-        elif item.get("type") == "audio":
+        elif kind == "audio":
             a = item.get("audio", {})
             parts.append(a.get("transcript", "[Audio]"))
-        elif item.get("type") == "file":
+        elif kind == "file":
             f = item.get("file", {})
             parts.append(f"[File: {f.get('file_name', 'unknown')}]")
+        else:
+            parts.append(f"[unsupported content part: {kind}]")
     return " ".join(parts)
 
 
@@ -295,11 +323,14 @@ class MultimodalAdapter:
                 continue
 
             if m.role == Role.TOOL:
+                # Gemini matches a functionResponse by *name*, not by call id. The
+                # name only exists on the assistant turn that made the call, so
+                # look it up; falling back to the id is better than dropping it.
                 contents.append({
                     "role": "user",
                     "parts": [{
                         "functionResponse": {
-                            "name": m.tool_call_id or "",
+                            "name": self._tool_name_for(messages, m.tool_call_id) or (m.tool_call_id or ""),
                             "response": {"result": m.content or ""},
                         }
                     }],
@@ -331,8 +362,25 @@ class MultimodalAdapter:
         )
         return system, contents
 
+    @staticmethod
+    def _tool_name_for(messages: list[Message], call_id: str | None) -> str:
+        """Resolve the function name behind a tool_call_id."""
+        if not call_id:
+            return ""
+        for message in messages:
+            for call in message.tool_calls:
+                if call.id == call_id:
+                    return call.name
+        return ""
+
     def _build_gemini_parts(self, content: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Build Gemini parts from a multimodal content list."""
+        """Build Gemini parts from a multimodal content list.
+
+        Gemini rejects an ``inlineData`` without a payload, so a part that only
+        carries an audio transcript or a file name degrades to text instead of
+        being sent as empty bytes — losing it either way would silently drop
+        information the model was supposed to see.
+        """
         parts: list[dict[str, Any]] = []
 
         for item in content:
@@ -355,9 +403,12 @@ class MultimodalAdapter:
                         "inlineData": {"mimeType": media_type, "data": b64},
                     })
                 else:
-                    # URL → Gemini needs data; fetch or pass through
+                    # Gemini requires a mimeType alongside a file URI.
                     parts.append({
-                        "fileData": {"fileUri": url},
+                        "fileData": {
+                            "mimeType": _guess_mime_type(url, "image/jpeg"),
+                            "fileUri": url,
+                        },
                     })
 
             elif t == "image_base64":
@@ -369,20 +420,32 @@ class MultimodalAdapter:
                 })
             elif t == "audio":
                 audio = item.get("audio", {})
-                parts.append({
-                    "inlineData": {
-                        "mimeType": f"audio/{audio.get('format', 'mp3')}",
-                        "data": audio.get("data", ""),
-                    },
-                })
+                data = audio.get("data", "")
+                if data:
+                    parts.append({
+                        "inlineData": {
+                            "mimeType": f"audio/{audio.get('format', 'mp3')}",
+                            "data": data,
+                        },
+                    })
+                else:
+                    transcript = audio.get("transcript", "")
+                    parts.append({
+                        "text": f"[Audio transcript]: {transcript}" if transcript
+                        else f"[Audio: {audio.get('format', 'unknown')}]",
+                    })
             elif t == "file":
                 f = item.get("file", {})
-                parts.append({
-                    "inlineData": {
-                        "mimeType": f.get("mime_type", "application/octet-stream"),
-                        "data": f.get("data", ""),
-                    },
-                })
+                data = f.get("data", "")
+                if data:
+                    parts.append({
+                        "inlineData": {
+                            "mimeType": f.get("mime_type", "application/octet-stream"),
+                            "data": data,
+                        },
+                    })
+                else:
+                    parts.append({"text": f"[File: {f.get('file_name', 'unknown')}]"})
             else:
                 parts.append({"text": str(item)})
         return parts
@@ -399,22 +462,35 @@ class MultimodalAdapter:
             msg: dict[str, Any] = {"role": m.role.value}
 
             if _is_multimodal(m.content) and m.role == Role.USER:
-                text = _extract_text(m.content)  # type: ignore[arg-type]
-                msg["content"] = text
-                # Collect images
+                # Text and images are built in one pass so an image is either
+                # carried in `images` or announced as "[Image]" — never both,
+                # which would show the model the same picture twice.
+                chunks: list[str] = []
                 ollama_images: list[str] = []
                 for item in m.content:  # type: ignore[union-attr]
-                    if item.get("type") in ("image_url", "image"):  # type: ignore[union-attr,operator]
+                    kind = item.get("type", "text")  # type: ignore[union-attr]
+                    if kind == "text":
+                        chunks.append(item.get("text", ""))  # type: ignore[union-attr]
+                    elif kind in ("image_url", "image"):  # type: ignore[union-attr]
                         img = item.get("image_url", {})  # type: ignore[union-attr]
-                        if isinstance(img, dict):
-                            url = img.get("url", "")
-                        else:
-                            url = str(img)
+                        url = img.get("url", "") if isinstance(img, dict) else str(img)
                         if url.startswith("data:image/"):
-                            _, b64 = url.split(",", 1)
-                            ollama_images.append(b64)
-                    elif item.get("type") == "image_base64":  # type: ignore[union-attr]
+                            ollama_images.append(url.split(",", 1)[1])
+                        else:
+                            # Ollama takes base64 only; it cannot fetch a URL.
+                            chunks.append("[Image]")
+                    elif kind == "image_base64":  # type: ignore[union-attr]
                         ollama_images.append(item.get("data", ""))  # type: ignore[union-attr]
+                    elif kind == "audio":  # type: ignore[union-attr]
+                        audio = item.get("audio", {})  # type: ignore[union-attr]
+                        chunks.append(audio.get("transcript", "[Audio]"))
+                    elif kind == "file":  # type: ignore[union-attr]
+                        f = item.get("file", {})  # type: ignore[union-attr]
+                        chunks.append(f"[File: {f.get('file_name', 'unknown')}]")
+                    else:
+                        chunks.append(f"[unsupported content part: {kind}]")
+
+                msg["content"] = " ".join(chunks)
                 if ollama_images:
                     msg["images"] = ollama_images
             else:

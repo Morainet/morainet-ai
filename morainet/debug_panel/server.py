@@ -514,11 +514,15 @@ def _json_response(data: Any, status: int = 200) -> tuple[int, dict[str, Any], s
     return status, headers, body
 
 
-def _serve_static(path: str) -> tuple[int, dict[str, Any], str]:
-    """Serve static files (only used for API; HTML is embedded)."""
-    static_dir = Path(__file__).parent / "static"
-    file_path = (static_dir / path).resolve()
-    if not str(file_path).startswith(str(static_dir.resolve())):
+def _serve_static(path: str, static_dir: Path | None = None) -> tuple[int, dict[str, Any], str | bytes]:
+    """Serve a file from the static directory, refusing anything outside it.
+
+    ``str.startswith`` is not a containment check: ``…/static`` is a string
+    prefix of ``…/static_evil``, so a sibling directory would have been served.
+    """
+    root = (static_dir or Path(__file__).parent / "static").resolve()
+    file_path = (root / path).resolve()
+    if not file_path.is_relative_to(root):
         return 404, {}, "Not Found"
     if not file_path.is_file():
         return 404, {}, "Not Found"
@@ -529,7 +533,7 @@ def _serve_static(path: str) -> tuple[int, dict[str, Any], str]:
         ".svg": "image/svg+xml",
     }.get(file_path.suffix, "application/octet-stream")
     body = file_path.read_bytes()
-    return 200, {"Content-Type": content_type}, body  # type: ignore[return-value]
+    return 200, {"Content-Type": content_type}, body
 
 
 def handle_request(method: str, path: str) -> tuple[int, dict[str, Any], str | bytes]:
@@ -542,6 +546,13 @@ def handle_request(method: str, path: str) -> tuple[int, dict[str, Any], str | b
     if method == "POST" and path == "/api/clear":
         store.clear()
         return _json_response({"ok": True})
+
+    # Everything else is read-only; say so instead of answering a POST with data
+    # as if it had been a GET.
+    if method not in ("GET", "HEAD"):
+        status, headers, body = _json_response({"error": "method not allowed"}, 405)
+        headers["Allow"] = "GET, POST"
+        return status, headers, body
 
     # GET /api/summary — aggregate statistics
     if path == "/api/summary":
@@ -559,8 +570,8 @@ def handle_request(method: str, path: str) -> tuple[int, dict[str, Any], str | b
             return _json_response({"error": "not found"}, 404)
         return _json_response(run)
 
-    # GET /api/events — all events (optionally ?run_id=xxx)
-    if path.startswith("/api/events"):
+    # GET /api/events — all events (optionally ?run_id=xxx or /api/events/<id>)
+    if path == "/api/events" or path.startswith(("/api/events?", "/api/events/")):
         run_id = ""
         if "?" in path:
             qs = path.split("?", 1)[1]
@@ -598,44 +609,44 @@ def handle_request(method: str, path: str) -> tuple[int, dict[str, Any], str | b
 # ─────────────────────────────────────────────────────────────────────────
 
 
-def start_server(host: str = "127.0.0.1", port: int = 8080) -> None:
-    """Start the debug panel HTTP server (blocking).
-
-    Uses only stdlib ``http.server`` — no extra dependencies required.
-    """
-    from http.server import HTTPServer, BaseHTTPRequestHandler
+def _make_server(host: str = "127.0.0.1", port: int = 8080) -> Any:
+    """Build the HTTP server without serving (tests bind port 0)."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class PanelHandler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            status_code, headers, body = handle_request("GET", self.path)
+        def _respond(self, method: str) -> None:
+            status_code, headers, body = handle_request(method, self.path)
+            payload = body if isinstance(body, bytes) else body.encode("utf-8")
             self.send_response(status_code)
-            for k, v in headers.items():
-                self.send_header(k, v)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            if isinstance(body, bytes):
-                self.wfile.write(body)
-            else:
-                self.wfile.write(body.encode("utf-8"))
+            self.wfile.write(payload)
+
+        def do_GET(self) -> None:
+            self._respond("GET")
 
         def do_POST(self) -> None:
-            status_code, headers, body = handle_request("POST", self.path)
-            self.send_response(status_code)
-            for k, v in headers.items():
-                self.send_header(k, v)
-            self.end_headers()
-            if isinstance(body, bytes):
-                self.wfile.write(body)
-            else:
-                self.wfile.write(body.encode("utf-8"))
+            self._respond("POST")
 
         def log_message(self, format: str, *args: Any) -> None:
             """Suppress default logging, use our own."""
             pass
 
-    server = HTTPServer((host, port), PanelHandler)
+    return HTTPServer((host, port), PanelHandler)
+
+
+def start_server(host: str = "127.0.0.1", port: int = 8080) -> None:
+    """Start the debug panel HTTP server (blocking).
+
+    Uses only stdlib ``http.server`` — no extra dependencies required.
+    """
+    server = _make_server(host, port)
+    actual_port = server.server_address[1]
     print("\n  Morainet Debug Panel")
     print("  ────────────────────")
-    print(f"  Listening on http://{host}:{port}")
+    print(f"  Listening on http://{host}:{actual_port}")
     print("  Press Ctrl+C to stop\n")
 
     try:
