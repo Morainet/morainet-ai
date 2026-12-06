@@ -49,6 +49,10 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-timeout>=2.0",
     "opentelemetry-sdk>=1.20",
+    # Vector-store backends that need no server, so CI exercises the conformance
+    # suite instead of skipping it.
+    "faiss-cpu>=1.8",
+    "qdrant-client>=1.9",
     # Pinned: ruff 0.16+ enables new default lint rules that surface 345 historical
     # findings unrelated to current changes. Keep CI and local in lockstep.
     "ruff==0.15.17",

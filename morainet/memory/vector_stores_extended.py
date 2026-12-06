@@ -200,34 +200,57 @@ class QdrantStore(VectorStore):
         return item_id
 
     async def search(self, embedding: list[float], top_k: int) -> list[dict[str, Any]]:
-        results = self._client.search(
-            collection_name=self._collection,
-            query_vector=embedding,
-            limit=top_k,
-        )
+        # `client.search()` was removed in qdrant-client 1.10; `query_points()` is
+        # the supported call. Keep both so older installs keep working.
+        if hasattr(self._client, "query_points"):
+            response = self._client.query_points(
+                collection_name=self._collection,
+                query=embedding,
+                limit=top_k,
+            )
+            points = response.points
+        else:  # pragma: no cover - legacy client keeps the old method
+            points = self._client.search(  # type: ignore[attr-defined]
+                collection_name=self._collection,
+                query_vector=embedding,
+                limit=top_k,
+            )
         return [
             {
                 "id": str(r.id),
-                "text": r.payload.get("text", "") if r.payload else "",
-                "meta": r.payload.get("meta", {}) if r.payload else {},
+                "text": (r.payload or {}).get("text", ""),
+                "meta": (r.payload or {}).get("meta", {}),
                 "score": float(r.score),
             }
-            for r in results
+            for r in points
         ]
 
     async def delete(self, item_id: str) -> bool:
-        from qdrant_client.models import PointIdsList
+        # Qdrant reports "completed" even when nothing matched, so check first:
+        # the VectorStore contract is "True if it existed".
+        found = self._client.retrieve(collection_name=self._collection, ids=[item_id])
+        if not found:
+            return False
+        try:
+            response = self._client.delete(
+                collection_name=self._collection,
+                points_selector=[item_id],
+            )
+        except TypeError:  # pragma: no cover - legacy client wants PointIdsList
+            from qdrant_client.models import PointIdsList
 
-        res = self._client.delete(
-            collection_name=self._collection,
-            points_selector=PointIdsList(points=[item_id]),
-        )
-        deleted: bool = res.status.value == "completed"
-        return deleted
+            response = self._client.delete(
+                collection_name=self._collection,
+                points_selector=PointIdsList(points=[item_id]),
+            )
+        return "completed" in str(getattr(response, "status", "")).lower()
 
     async def count(self) -> int:
         info = self._client.count(collection_name=self._collection)
         return int(info.count)
+
+    def __len__(self) -> int:
+        return int(self._client.count(collection_name=self._collection).count)
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +262,12 @@ class FaissStore(VectorStore):
     """Store vectors locally using FAISS for fast similarity search.
 
     Requires ``pip install morainet-ai[faiss]``.
-    Index is kept in-memory and optionally saved to disk.
+
+    FAISS indexes are append-only and positional, so this store keeps the raw
+    vectors and rebuilds the index when something is deleted — otherwise index
+    positions stop matching ``_ids`` and searches return the wrong text. Metadata
+    is persisted to a JSON sidecar next to the index (``<index_path>.meta.json``),
+    without which a reloaded index cannot map ids back to documents.
     """
 
     def __init__(
@@ -260,28 +288,64 @@ class FaissStore(VectorStore):
         self._ids: list[str] = []
         self._metas: list[dict[str, Any]] = []
         self._texts: list[str] = []
+        self._vectors: list[list[float]] = []
+        self._index = faiss.IndexFlatIP(dimension)
 
         if index_path:
-            try:
-                self._index = faiss.read_index(index_path)
-            except Exception:
-                self._index = faiss.IndexFlatIP(dimension)
-        else:
-            self._index = faiss.IndexFlatIP(dimension)
+            self._load()
+
+    def _as_matrix(self, embedding: list[float]) -> Any:
+        import numpy as np
+
+        return np.asarray([embedding], dtype="float32")
+
+    def _rebuild(self) -> None:
+        """Recreate the index from the vectors still held (deletes drop one)."""
+        import faiss
+
+        index = faiss.IndexFlatIP(self._dimension)
+        if self._vectors:
+            import numpy as np
+
+            index.add(np.asarray(self._vectors, dtype="float32"))
+        self._index = index
+
+    def _meta_path(self) -> str:
+        return f"{self._index_path}.meta.json"
+
+    def _load(self) -> None:
+        import json
+        from pathlib import Path
+
+        if not self._index_path:
+            return
+        meta_file = Path(self._meta_path())
+        if not meta_file.exists():
+            return
+        payload = json.loads(meta_file.read_text(encoding="utf-8"))
+        self._ids = list(payload.get("ids", []))
+        self._texts = list(payload.get("texts", []))
+        self._metas = list(payload.get("metas", []))
+        self._vectors = list(payload.get("vectors", []))
+        # The sidecar carries the vectors, so rebuilding is cheaper and safer
+        # than trusting the binary index to agree with it.
+        self._rebuild()
 
     async def upsert(self, text: str, embedding: list[float], meta: dict[str, Any]) -> str:
         item_id = _make_id()
         self._ids.append(item_id)
         self._texts.append(text)
         self._metas.append(meta or {})
-        self._index.add(embeddings=[embedding])
+        self._vectors.append(list(embedding))
+        # FAISS wants a positional float32 matrix, not a keyword list.
+        self._index.add(self._as_matrix(embedding))
         return item_id
 
     async def search(self, embedding: list[float], top_k: int) -> list[dict[str, Any]]:
-        if len(self._ids) == 0:
+        if not self._ids:
             return []
         k = min(top_k, len(self._ids))
-        distances, indices = self._index.search(x=[embedding], k=k)
+        distances, indices = self._index.search(self._as_matrix(embedding), k)
         return [
             {
                 "id": self._ids[idx],
@@ -290,41 +354,58 @@ class FaissStore(VectorStore):
                 "score": float(distances[0][i]),
             }
             for i, idx in enumerate(indices[0])
-            if idx >= 0 and idx < len(self._ids)
+            if 0 <= idx < len(self._ids)
         ]
 
     async def delete(self, item_id: str) -> bool:
-        # FAISS does not support direct deletion; mark as deleted in meta.
-        for i, _id in enumerate(self._ids):
-            if _id == item_id:
-                self._metas[i]["_deleted"] = True
-                return True
-        return False
+        try:
+            position = self._ids.index(item_id)
+        except ValueError:
+            return False
+        for column in (self._ids, self._texts, self._metas, self._vectors):
+            column.pop(position)
+        self._rebuild()
+        return True
 
     async def count(self) -> int:
-        return sum(1 for m in self._metas if not m.get("_deleted"))
+        return len(self._ids)
+
+    def __len__(self) -> int:
+        return len(self._ids)
 
     def save(self) -> None:
-        """Persist the index to disk (if index_path was provided)."""
-        if self._index_path:
-            import faiss
+        """Persist the index and its metadata sidecar to disk.
 
-            faiss.write_index(self._index, self._index_path)
+        The index is serialized to bytes and written through Python's file API:
+        ``faiss.write_index`` goes straight to C++ ``fopen``, which cannot open a
+        path containing non-ASCII characters on Windows — i.e. every user whose
+        home directory has a Chinese name.
+        """
+        if not self._index_path:
+            return
+        import json
+        from pathlib import Path
 
-    def rebuild(self) -> None:
-        """Rebuild the index without deleted items."""
         import faiss
 
-        alive = [(i, t, m) for i, t, m in zip(self._ids, self._texts, self._metas) if not m.get("_deleted")]
-        if not alive:
-            self._index = faiss.IndexFlatIP(self._dimension)
-            self._ids, self._texts, self._metas = [], [], []
-            return
+        blob = faiss.serialize_index(self._index)
+        Path(self._index_path).write_bytes(blob.tobytes())
+        Path(self._meta_path()).write_text(
+            json.dumps(
+                {
+                    "dimension": self._dimension,
+                    "ids": self._ids,
+                    "texts": self._texts,
+                    "metas": self._metas,
+                    "vectors": self._vectors,
+                }
+            ),
+            encoding="utf-8",
+        )
 
-        # Soft rebuild — we don't store raw vectors, so best-effort only.
-        self._ids = [a[0] for a in alive]
-        self._texts = [a[1] for a in alive]
-        self._metas = [a[2] for a in alive]
+    def rebuild(self) -> None:
+        """Drop tombstones by rebuilding the index from live vectors."""
+        self._rebuild()
 
 
 # ---------------------------------------------------------------------------

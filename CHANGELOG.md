@@ -25,6 +25,14 @@
 
 ### 修复
 
+- **`FaissStore` 实际从未可用**（四个独立缺陷，全部由新的一致性测试暴露）：
+  - `upsert` 用关键字参数调用 `index.add(embeddings=...)`，而 FAISS 只接受位置参数 → 每次写入都抛 `TypeError`；
+  - `delete` 只在 meta 上打 `_deleted` 标记，`search` 不过滤 → 已删除文档仍然被检索出来；
+  - 重索引后 `_ids` 与索引位置错位 → 搜索结果把文本配错（静默数据错乱）；
+  - 持久化只写了索引、没存 id/文本映射 → 重新加载后搜索永远返回空。现改为保存 JSON sidecar 并在加载时重建索引。
+  - 另：`faiss.write_index` 走 C++ `fopen`，**打不开含非 ASCII 字符的路径**（中文用户名即中招），改用 `serialize_index` + Python 写文件。
+- **`QdrantStore.search` 无法工作**：`client.search()` 在 qdrant-client 1.10 已被移除，改为 `query_points()` 并保留旧客户端回退；`delete` 对不存在的 id 会返回 `True`（Qdrant 无论是否匹配都报 completed），改为先 `retrieve` 校验；补 `__len__` 与 `FaissStore` 对齐。
+- 新增 `tests/test_vector_store_conformance.py`：同一份契约（写入 / 排序 / top_k / 空库 / 删除幂等 / 元数据 / 删除后索引对齐 / 持久化往返）跑遍 InMemory / FAISS / Qdrant(local) / Chroma，缺依赖的 pgvector 与 Milvus 则断言安装提示。`faiss-cpu` / `qdrant-client` 加入 `dev` extras，让 CI 真正执行而不是跳过。该模块覆盖率 30% → 62%（未覆盖部分是必须有真实 Postgres / Milvus 的路径）。
 - **覆盖率门禁形同虚设**：`fail_under` 长期停在 `44`，而实测覆盖率已达 **87.9%**（v1.4 新模块补测后早已追平）。门禁上调到 `80`，真正起到拦截作用 —— 这是「44 → 55 → 70 阶梯回升」路线图的实际落点。
 - **`mypy morainet` 报错**：`multimodal/provider_adapter.py:407` 一行上叠了两个 `# type: ignore`，新版 mypy 直接判为语法错误，CI 的类型检查步骤会红。已合并为一条。
 - **顶层导出缺漏**：`SummarizingMemory` 与 `Tier` 列在 `morainet.__all__` 中却未在顶层导入，`from morainet import SummarizingMemory` 会抛 `ImportError`（README 已把它当特性宣传）。已补导入。
