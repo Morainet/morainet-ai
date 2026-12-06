@@ -25,17 +25,15 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 
 from morainet import Agent, ShortMemory, tool
 from morainet.core.models import Message
-from morainet.memory import InMemoryVectorStore, LongMemory
 from morainet.providers import OllamaProvider, OpenAIProvider
 from morainet.providers.base import Provider
 
@@ -251,8 +249,13 @@ async def run_agent(req: QueryRequest):
         except asyncio.TimeoutError:
             raise HTTPException(status_code=504, detail="Agent call timed out")
         except Exception as e:
-            logger.error(f"Agent error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            # Log the detail; return a reference so the client gets a usable
+            # handle without the exception text (paths, SQL, upstream bodies).
+            error_ref = uuid.uuid4().hex[:8]
+            logger.error(f"Agent error [{error_ref}]: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=500, detail=f"internal error (ref {error_ref})"
+            ) from e
 
     return QueryResponse(
         answer=result.final_answer,
@@ -278,8 +281,11 @@ async def stream_agent(req: QueryRequest):
         except asyncio.TimeoutError:
             yield "data: [ERROR] Request timed out\n\n"
         except Exception as e:
-            logger.error(f"Stream error: {e}")
-            yield f"data: [ERROR] {e}\n\n"
+            # Never echo the exception to the client: messages leak paths, SQL and
+            # upstream error bodies. Log the details, return a reference instead.
+            error_ref = uuid.uuid4().hex[:8]
+            logger.error(f"Stream error [{error_ref}]: {e}", exc_info=True)
+            yield f"data: [ERROR] internal error (ref {error_ref})\n\n"
 
     return StreamingResponse(
         generate(),

@@ -23,6 +23,7 @@ import asyncio
 import json
 import os
 import signal
+import uuid
 from datetime import datetime, timezone
 
 from loguru import logger
@@ -168,7 +169,11 @@ class AgentWorkerPool:
                 job.status = "done"
                 job.future.set_result(result.final_answer)
             except Exception as e:
-                job.error = str(e)
+                # `job.error` is served over the API, so it carries a reference
+                # rather than the exception text.
+                error_ref = uuid.uuid4().hex[:8]
+                logger.error(f"Job {job.id} failed [{error_ref}]: {e}", exc_info=True)
+                job.error = f"internal error (ref {error_ref})"
                 job.status = "failed"
                 job.future.set_exception(e)
             finally:
@@ -217,7 +222,11 @@ async def handle_websocket(websocket, agent: Agent):
             await websocket.send(json.dumps({"done": True}))
 
         except Exception as e:
-            await websocket.send(json.dumps({"error": str(e)}))
+            error_ref = uuid.uuid4().hex[:8]
+            logger.error(f"WebSocket error [{error_ref}]: {e}", exc_info=True)
+            await websocket.send(
+                json.dumps({"error": f"internal error (ref {error_ref})"})
+            )
 
 
 async def websocket_demo():
@@ -233,8 +242,11 @@ async def websocket_demo():
         logger.warning("websockets 未安装，跳过 WebSocket demo")
         return
 
-    server = await websockets.serve(handler, "0.0.0.0", 8002)
-    logger.info("WebSocket service: ws://0.0.0.0:8002/ws/agent")
+    server = await websockets.serve(handler, "127.0.0.1", 8002)
+    logger.info("WebSocket service: ws://127.0.0.1:8002/ws/agent")
+    # Hold a reference until shutdown: an unreferenced server can be collected
+    # and silently stop accepting connections.
+    await server.wait_closed()
 
 
 # ===================== 4. 并发压力测试 =====================

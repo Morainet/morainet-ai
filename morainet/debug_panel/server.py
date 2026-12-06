@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -515,15 +516,20 @@ def _json_response(data: Any, status: int = 200) -> tuple[int, dict[str, Any], s
 
 
 def _serve_static(path: str, static_dir: Path | None = None) -> tuple[int, dict[str, Any], str | bytes]:
-    """Serve a file from the static directory, refusing anything outside it.
+    """Serve a file from the static directory. Only flat names are served.
 
-    ``str.startswith`` is not a containment check: ``…/static`` is a string
-    prefix of ``…/static_evil``, so a sibling directory would have been served.
+    The request path is attacker-controlled, so it never reaches the filesystem
+    as-is: ``os.path.basename`` strips any directory component (the sanitizer both
+    reviewers and static analysis recognise), and the equality check refuses the
+    request outright instead of silently flattening ``../x`` or ``sub/x``. A bare
+    name cannot escape the directory, so no further containment check is needed.
     """
     root = (static_dir or Path(__file__).parent / "static").resolve()
-    file_path = (root / path).resolve()
-    if not file_path.is_relative_to(root):
+    name = os.path.basename(path.replace("\\", "/"))
+    if not name or name != path:
         return 404, {}, "Not Found"
+
+    file_path = root / name
     if not file_path.is_file():
         return 404, {}, "Not Found"
     content_type = {

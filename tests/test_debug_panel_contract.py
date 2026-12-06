@@ -166,6 +166,34 @@ def test_static_files_reject_sibling_directories(tmp_path: Path) -> None:
     assert status == 404, "traversal into a sibling directory must be refused"
 
 
+@pytest.mark.parametrize(
+    "requested",
+    [
+        "../static_evil/leak.txt",
+        "..\\static_evil\\leak.txt",      # Windows separator
+        "sub/../../leak.txt",
+        "sub/app.css",                     # subdirectories are not served at all
+        "/etc/passwd",                     # absolute path
+        "C:\\Windows\\win.ini",
+        "..",
+        "",
+        ".",
+    ],
+)
+def test_static_files_refuse_anything_but_a_flat_name(
+    tmp_path: Path, requested: str
+) -> None:
+    """Only a bare file name is ever joined onto the static root."""
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "app.css").write_text("body{}", encoding="utf-8")
+    (tmp_path / "leak.txt").write_text("SECRET", encoding="utf-8")
+
+    status, _, body = panel_server._serve_static(requested, static_dir=static)
+    assert status == 404, f"{requested!r} must not be served"
+    assert b"SECRET" not in (body if isinstance(body, bytes) else body.encode())
+
+
 def test_static_files_reject_missing_file(tmp_path: Path) -> None:
     static = tmp_path / "static"
     static.mkdir()

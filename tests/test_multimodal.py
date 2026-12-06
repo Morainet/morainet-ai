@@ -148,7 +148,10 @@ def test_image_url_part_roundtrip():
         "image_url": {"url": "https://example.com/a.png", "detail": "high"},
     }
     assert ImageUrlPart.from_dict(part.to_dict()) == part
-    assert "example.com" in str(part)
+    # Compare the parsed URL rather than looking for a substring: "in" on a URL
+    # matches attacker-controlled hosts like example.com.evil.test.
+    assert ImageUrlPart.from_dict(part.to_dict()).url == "https://example.com/a.png"
+    assert "a.png" in str(part)
 
     # str form of image_url
     assert ImageUrlPart.from_dict({"type": "image_url", "image_url": "https://x/y.png"}).url == "https://x/y.png"

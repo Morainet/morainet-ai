@@ -5,6 +5,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     # 跳过预发布 Release（由 publish-pre-release.yml 处理）
@@ -34,6 +37,7 @@ jobs:
     environment: pypi            # 需在仓库 Settings → Environments 建一个名为 pypi 的环境
     permissions:
       id-token: write            # Trusted Publishing 必需（OIDC，无需 token）
+      contents: read             # 下载构建产物所附的仓库元数据
     steps:
       - uses: actions/download-artifact@v4
         with:
