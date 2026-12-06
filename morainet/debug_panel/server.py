@@ -518,27 +518,37 @@ def _json_response(data: Any, status: int = 200) -> tuple[int, dict[str, Any], s
 def _serve_static(path: str, static_dir: Path | None = None) -> tuple[int, dict[str, Any], str | bytes]:
     """Serve a file from the static directory. Only flat names are served.
 
-    The request path is attacker-controlled, so it never reaches the filesystem
-    as-is: ``os.path.basename`` strips any directory component (the sanitizer both
-    reviewers and static analysis recognise), and the equality check refuses the
-    request outright instead of silently flattening ``../x`` or ``sub/x``. A bare
-    name cannot escape the directory, so no further containment check is needed.
+    The request path never becomes a path component: it is matched *by name*
+    against the files that actually exist, and the matched entry is what gets
+    opened. Joining attacker-controlled data onto a directory and then proving the
+    result stays inside it is the pattern that keeps regressing — first a string
+    prefix check, then ``is_relative_to``, both wrong in static analysis and one
+    wrong in reality. Looking up an existing entry removes the question.
+
+    Anything that still carries a directory component is refused rather than
+    silently flattened, and subdirectories are not served at all.
     """
     root = (static_dir or Path(__file__).parent / "static").resolve()
-    name = os.path.basename(path.replace("\\", "/"))
-    if not name or name != path:
+    requested = os.path.basename(path.replace("\\", "/"))
+    if not requested or requested != path:
         return 404, {}, "Not Found"
 
-    file_path = root / name
-    if not file_path.is_file():
+    try:
+        entries = list(root.iterdir())
+    except OSError:
         return 404, {}, "Not Found"
+
+    match = next((entry for entry in entries if entry.name == requested and entry.is_file()), None)
+    if match is None:
+        return 404, {}, "Not Found"
+
     content_type = {
         ".css": "text/css",
         ".js": "application/javascript",
         ".png": "image/png",
         ".svg": "image/svg+xml",
-    }.get(file_path.suffix, "application/octet-stream")
-    body = file_path.read_bytes()
+    }.get(match.suffix, "application/octet-stream")
+    body = match.read_bytes()
     return 200, {"Content-Type": content_type}, body
 
 
