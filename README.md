@@ -68,6 +68,7 @@ Compared to peers: it does **not** compete with model products like ChatGPT/Clau
 - **Multimodal** — image / audio / file content parts, image understanding / OCR / chart parsing / speech-to-text tools, multimodal RAG (`MultimodalRAG` / `VisionReasoningChain`), pluggable provider adapters
 - **Distributed** — task queue (Redis / RabbitMQ backends) · DAG distributed scheduling · agent cluster & consistent-hash sharding · load balancing (round-robin / weighted / hybrid) · cloud/edge heuristics · distributed checkpoint
 - **Debug Tooling** — local debug panel (`morainet-debug`) + Mermaid export (HTML / SVG / PNG) + CLI (`morainet chat`)
+- **Eval Harness** — `morainet eval` ships 15 framework-contract tasks (tool dispatch, error surfacing, cache reuse, approval gating, limits, memory injection, streaming, checkpoint resume, DAG layering, agent delegation). Runs offline in scripted mode, supports time-capped overnight soaks and a `history.jsonl` trend series
 
 ---
 
@@ -119,6 +120,7 @@ flowchart TD
 | `distributed/` | Task queue · DAG distributed scheduling · agent cluster & sharding · load balancing · distributed checkpoint |
 | `engineering/` | Rate limiting · concurrency control · billing tracking · circuit breaker |
 | `cli/` · `debug_panel/` | `morainet chat` CLI · local debug panel with Mermaid export |
+| `eval/` | Eval harness: `EvalTask` / `Check` / `EvalRunner` / `EvalReport` · 15 framework-contract tasks · `morainet eval` |
 | `plugins.py` | entry points plugin registry + marketplace |
 
 ---
@@ -232,6 +234,7 @@ GitHub Actions runs the above checks on Python 3.11 / 3.12. See [`CONTRIBUTING.m
 
 - **Architecture design**: [`docs/architecture.md`](docs/architecture.md)
 - **Implementation notes & roadmap**: [`docs/architecture-v1.4.md`](docs/architecture-v1.4.md)
+- **Eval harness**: [`docs/eval-harness.md`](docs/eval-harness.md)
 - **Changelog**: [`CHANGELOG.md`](CHANGELOG.md)
 - **Step-by-step tutorials**: [GitHub Wiki](../../wiki)
 - **Contributing guide**: [`CONTRIBUTING.md`](CONTRIBUTING.md)

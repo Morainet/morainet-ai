@@ -6,6 +6,15 @@
 
 ### 新增
 
+- **评测闭环 `morainet/eval/`** —— 一个测「运行时」而不是测「模型」的闭环：15 个任务覆盖工具派发 / 多调用 / 未知工具 / 异常根因 / 缓存复用 / 审批拦截 / max_steps / token 预算 / 连续失败 / 记忆注入 / RAG 召回 / 流式 / 断点恢复 / DAG 分层 / 子 Agent 委托。
+  - `EvalTask` + 声明式 `Check`（`answer_contains` / `tool_sequence` / `step_count` / `prompt_contains` / `cached_steps` …），判断依据是**结果、步骤与真实提示词**，不靠模型自评。
+  - `EvalRunner` 支持 `repeat` / 按时间封顶（`deadline`）/ 单任务超时 / 每任务新建 provider；`RecordingProvider` 捕获每一轮提示词，用于断言记忆注入顺序。
+  - `EvalReport` 输出 JSON + Markdown（每任务通过率、p50/p95、标签维度、flaky 列表、失败聚合），并追加 `history.jsonl` 作为趋势序列。
+  - CLI：`morainet eval run|list`，支持 `--repeat` / `--minutes` / `--tag` / `--task` / `--provider` / `--checkpoint-every`（整夜跑时每 N 轮落盘，进程被杀也不丢证据）。
+  - `--provider` 可从 `scripted` 切到 `ollama:` / `openai:` / `claude:` / `gemini:` 等，同一套任务即变能力探针。
+  - 新增 `tests/test_eval.py`（17 项），其中 5 项是**反向对照**：故意写错断言、让构建抛错、让任务超时，验证闭环真的会红。
+  - `scripts/overnight_eval.sh` + `examples/eval_quickstart.py` + `docs/eval-harness.md`。
+- **`@tool` 装饰器补重载** —— 之前返回 `Any`，`mypy --strict` 会把每个被装饰函数判为 untyped；补 `@overload` 后 `@tool` 与 `@tool(dangerous=True)` 都有确切类型。
 - **`CheckpointStore.list_trace_ids()`** —— 把「列举已存轨迹」提升为存储层的正式能力：`InMemory` / `File` / `SQLite` 均已实现，`Redis` / `PostgreSQL` 补齐 `limit` / `offset` 分页。基类默认实现抛 `NotImplementedError`，不支持列举的第三方存储可以显式拒绝而不是静默返回空列表。
 - **`RunTrace.from_checkpoint()`** —— 从持久化 Checkpoint 还原出 `RunTrace`（工具步骤转 span，答案取最后一条 assistant 消息），使「断点数据」可直接进轨迹查看器 / 合并器。
 - **顶层补导出核心模型** —— `Context` / `Role` / `Step` / `StepStatus` / `ToolCall` 之前只能从 `morainet.core` 拿到，而 `AgentResult.steps` 返回的正是 `Step`，用户写类型注解时被迫下钻子包；现与 `Agent` / `Message` / `Usage` 一起从顶层导出。

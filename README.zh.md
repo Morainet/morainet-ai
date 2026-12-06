@@ -68,6 +68,7 @@ Morainet AI 是一套 **Agent 运行时内核**：用统一的接口驱动任意
 - **多模态** —— 图片 / 音频 / 文件内容部件，图像理解 / OCR / 图表解析 / 语音转文字工具，多模态 RAG（`MultimodalRAG` / `VisionReasoningChain`），可插拔 Provider 适配器
 - **分布式** —— 任务队列（Redis / RabbitMQ 后端）· DAG 分布式调度 · Agent 集群与一致性哈希分片 · 负载均衡（轮询 / 加权 / 混合路由）· 云边协同 · 分布式 Checkpoint
 - **调试工具** —— 本地调试面板（`morainet-debug`）+ Mermaid 导出（HTML / SVG / PNG）+ CLI（`morainet chat`）
+- **评测闭环** —— `morainet eval` 内置 15 个框架契约任务（工具派发 / 错误上抛 / 缓存 / 审批拦截 / 限额 / 记忆注入 / 流式 / 断点恢复 / DAG 分层 / 多 Agent 委托），scripted 模式离线可跑，支持按时间封顶的整夜 soak 与 `history.jsonl` 趋势序列
 
 ---
 
@@ -119,6 +120,7 @@ flowchart TD
 | `distributed/` | 任务队列 · DAG 分布式调度 · Agent 集群与分片 · 负载均衡 · 分布式 Checkpoint |
 | `engineering/` | 限流 · 并发控制 · 计费统计 · 熔断 |
 | `cli/` · `debug_panel/` | `morainet chat` CLI · 本地调试面板（Mermaid 导出） |
+| `eval/` | 评测闭环：`EvalTask` / `Check` / `EvalRunner` / `EvalReport` · 15 个框架契约任务 · `morainet eval` |
 | `plugins.py` | entry points 插件注册表 + 市场 |
 
 ---
@@ -232,6 +234,7 @@ GitHub Actions 在 Python 3.11 / 3.12 上运行上述检查。详见 [`CONTRIBUT
 
 - **架构设计**：[`docs/architecture.md`](docs/architecture.md)
 - **实现说明与路线**：[`docs/architecture-v1.4.md`](docs/architecture-v1.4.md)
+- **评测闭环**：[`docs/eval-harness.md`](docs/eval-harness.md)
 - **更新日志**：[`CHANGELOG.md`](CHANGELOG.md)
 - **分步教程**：[GitHub Wiki](../../wiki)
 - **贡献指南**：[`CONTRIBUTING.md`](CONTRIBUTING.md)
