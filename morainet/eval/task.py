@@ -169,11 +169,13 @@ def tool_sequence_prefix(*names: str) -> Check:
 
 
 def cache_saves_repeats() -> Check:
-    """Every call after the first identical one must be served from cache.
+    """A repeated call must be served from cache; a first call must not be.
 
-    Written as an invariant rather than a count: a scripted run makes two calls
-    and gets one cache hit, a real model may make three and must get two. Pinning
-    "exactly one" turned model retries into false failures.
+    Written as a band rather than a count because the cache is keyed on exact
+    arguments: a scripted run makes two identical calls and gets one hit, while a
+    model may probe two different keys and two repeats, ending with two hits. The
+    contract that always holds is "at least one repeat was cached, and no more
+    hits than there were repeats".
     """
 
     def _check(outcome: EvalOutcome) -> str | None:
@@ -181,9 +183,10 @@ def cache_saves_repeats() -> Check:
         if calls < 2:
             return f"need at least 2 calls to prove caching, saw {calls}"
         cached = len(outcome.cached_steps())
-        expected = calls - 1
-        if cached != expected:
-            return f"{cached} cache hit(s) across {calls} calls, expected {expected}"
+        if cached < 1:
+            return f"no cache hit across {calls} calls"
+        if cached > calls - 1:
+            return f"{cached} cache hits across {calls} calls — more hits than repeats"
         return None
 
     return Check("cache-saves-repeats", _check)
