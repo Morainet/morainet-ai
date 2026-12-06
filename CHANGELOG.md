@@ -25,6 +25,7 @@
 
 ### 修复
 
+- **评测捕获中止前的步骤**：`EvalOutcome.steps` 改为由 `_StepRecorder` hook 实时记录，而不是从 `AgentResult` 反推。真模型对失败工具会一直重试直到 `MaxStepsExceededError`，此时没有 `AgentResult`，旧实现看到空步骤列表就把正确的中止判成框架缺陷（长跑里 9 次假红）。
 - **`FaissStore` 实际从未可用**（四个独立缺陷，全部由新的一致性测试暴露）：
   - `upsert` 用关键字参数调用 `index.add(embeddings=...)`，而 FAISS 只接受位置参数 → 每次写入都抛 `TypeError`；
   - `delete` 只在 meta 上打 `_deleted` 标记，`search` 不过滤 → 已删除文档仍然被检索出来；

@@ -30,10 +30,12 @@ from morainet.eval.task import (
     EvalTask,
     answer_contains,
     answer_equals,
+    cache_saves_repeats,
     cached_steps,
     chunks_at_least,
     custom,
     failed_steps,
+    failed_steps_at_least,
     no_failed_steps,
     prompt_contains,
     prompt_has_role,
@@ -44,6 +46,7 @@ from morainet.eval.task import (
     tokens_at_most,
     tool_called,
     tool_sequence,
+    tool_sequence_prefix,
 )
 
 __all__ = [
@@ -59,11 +62,14 @@ __all__ = [
     "answer_contains",
     "answer_equals",
     "build_report",
+    "cache_saves_repeats",
+    "cache_saves_repeats",
     "cached_steps",
     "chunks_at_least",
     "core_suite",
     "custom",
     "failed_steps",
+    "failed_steps_at_least",
     "get_task",
     "no_failed_steps",
     "prompt_contains",
@@ -77,4 +83,5 @@ __all__ = [
     "tokens_at_most",
     "tool_called",
     "tool_sequence",
+    "tool_sequence_prefix",
 ]

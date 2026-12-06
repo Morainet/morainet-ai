@@ -8,8 +8,9 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from morainet.core.models import AgentResult, ChatResponse, Message, Usage
+from morainet.core.models import AgentResult, ChatResponse, Message, Step, Usage
 from morainet.eval.task import EvalOutcome, EvalTask
+from morainet.observability.hooks import Hook
 from morainet.observability.tracing import logger
 from morainet.providers.base import Provider
 
@@ -44,6 +45,21 @@ class RecordingProvider(Provider):
         self.calls.append(list(messages))
         async for chunk in self.inner.stream(messages, tools, response_format=response_format):
             yield chunk
+
+
+class _StepRecorder(Hook):
+    """Appends every tool step as it completes, into a list the caller owns.
+
+    A run that aborts (max steps, budget) never returns an ``AgentResult``, so
+    without this the checks that assert "the failure was recorded" would see an
+    empty step list and report the framework as broken when it behaved correctly.
+    """
+
+    def __init__(self, sink: list[Step]) -> None:
+        self._sink = sink
+
+    async def on_tool_end(self, ctx: Any, step: Step) -> None:
+        self._sink.append(step)
 
 
 @dataclass
@@ -108,12 +124,14 @@ class EvalRunner:
             )
 
         started = time.perf_counter()
+        steps: list[Step] = []
         outcome = EvalOutcome()
 
         try:
-            outcome = await asyncio.wait_for(self._execute(task), timeout=self.timeout_s)
+            outcome = await asyncio.wait_for(self._execute(task, steps), timeout=self.timeout_s)
         except Exception as exc:  # noqa: BLE001 - a failing task is data, not a crash
-            outcome.error = exc
+            # Keep whatever the run managed to do before it died.
+            outcome = EvalOutcome(error=exc, steps=steps)
 
         outcome.elapsed_ms = (time.perf_counter() - started) * 1000.0
         failures = self._judge(task, outcome)
@@ -130,7 +148,7 @@ class EvalRunner:
             error=None if outcome.error is None else f"{type(outcome.error).__name__}: {outcome.error}",
         )
 
-    async def _execute(self, task: EvalTask) -> EvalOutcome:
+    async def _execute(self, task: EvalTask, steps: list[Step]) -> EvalOutcome:
         if task.run is not None:
             return EvalOutcome(result=await task.run())
 
@@ -138,6 +156,8 @@ class EvalRunner:
         agent = task.build(provider)  # type: ignore[misc]  # validated in EvalTask
         recorder = RecordingProvider(agent.provider)
         agent.provider = recorder
+
+        agent.hooks.add(_StepRecorder(steps))
 
         if task.prepare is not None:
             await task.prepare(agent)
@@ -153,10 +173,11 @@ class EvalRunner:
                 ),
                 calls=recorder.calls,
                 chunks=chunks,
+                steps=steps,
             )
 
         result = await agent.arun(task.query)
-        return EvalOutcome(result=result, calls=recorder.calls)
+        return EvalOutcome(result=result, calls=recorder.calls, steps=steps or list(result.steps))
 
     @staticmethod
     def _judge(task: EvalTask, outcome: EvalOutcome) -> list[str]:

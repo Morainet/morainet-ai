@@ -24,6 +24,7 @@ from morainet.eval import (
     answer_contains,
     build_report,
     core_suite,
+    failed_steps_at_least,
     provider_factory,
     step_count,
     tool_sequence,
@@ -207,6 +208,48 @@ async def test_timeout_is_recorded_as_failure():
     [result] = await EvalRunner([task], timeout_s=0.05).arun()
     assert not result.passed
     assert "TimeoutError" in result.failures[0]
+
+
+async def test_steps_survive_an_aborted_run():
+    """A run killed by max_steps must still expose what it managed to do.
+
+    Regression guard: a real model retries a broken tool until the agent aborts,
+    so no AgentResult is produced. Without recording steps as they complete, the
+    check "the failure was recorded" saw an empty list and blamed the framework
+    for correct behaviour.
+    """
+    from morainet.core.models import Step, StepStatus
+
+    class _AbortsAfterOneStep:
+        def __init__(self, provider=None):
+            self.provider = MockProvider([])
+            self.tools = []
+
+            class _Hooks:
+                def __init__(self):
+                    self.hooks = []
+                    self._sink = None
+
+                def add(self, hook):
+                    self.hooks.append(hook)
+
+            self.hooks = _Hooks()
+
+        async def arun(self, query):
+            step = Step(index=0, description="boom", status=StepStatus.FAILED, error="kaput")
+            for hook in self.hooks.hooks:
+                await hook.on_tool_end(None, step)
+            raise RuntimeError("did not converge")
+
+    task = EvalTask(
+        id="self/aborts",
+        query="q",
+        build=lambda provider: _AbortsAfterOneStep(),
+        checks=[failed_steps_at_least(1)],
+    )
+    [result] = await EvalRunner([task]).arun()
+    assert result.steps == 1, "step recorded before the abort was lost"
+    assert any("did not converge" in f for f in result.failures)
 
 
 # ---------------------------------------------------------------------------

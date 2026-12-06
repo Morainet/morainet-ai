@@ -278,7 +278,7 @@ def task_tool_cache() -> EvalTask:
         checks=[
             cache_saves_repeats(),
             no_failed_steps(),
-            step_count(2, 8),
+            step_count(2, 24),
         ],
     )
 

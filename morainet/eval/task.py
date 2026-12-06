@@ -29,15 +29,21 @@ class EvalOutcome:
     calls: list[list[Message]] = field(default_factory=list)
     #: Chunks yielded by ``astream`` when the task requested streaming.
     chunks: list[str] = field(default_factory=list)
+    #: Tool steps, recorded as they happen so they survive an aborted run. A
+    #: scenario that asserts "the failure was recorded" must still be judgeable
+    #: when the run died before producing a result.
+    steps: list[Step] = field(default_factory=list)
     elapsed_ms: float = 0.0
+
+    def __post_init__(self) -> None:
+        # A completed run already carries its steps; only aborted runs rely on
+        # the recorder having filled this in.
+        if not self.steps and self.result is not None:
+            self.steps = list(self.result.steps)
 
     @property
     def answer(self) -> str:
         return self.result.final_answer if self.result is not None else ""
-
-    @property
-    def steps(self) -> list[Step]:
-        return list(self.result.steps) if self.result is not None else []
 
     @property
     def tokens(self) -> int:
