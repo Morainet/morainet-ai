@@ -35,3 +35,6 @@ jobs:
 
       - name: Test (pytest + coverage gate)
         run: pytest --cov=morainet --cov-report=term-missing
+
+      - name: Eval harness (framework contracts)
+        run: morainet eval run --repeat 3 --out evals/reports --history evals/history.jsonl

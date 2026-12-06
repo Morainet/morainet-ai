@@ -25,3 +25,8 @@ venv/
 .codebuddy/
 .workbuddy/
 .coverage
+
+# Eval artifacts
+evals/reports/
+evals/history.jsonl
+evals/overnight.log

@@ -316,6 +316,99 @@ def cmd_trace_inspect(args: argparse.Namespace) -> None:
     print(f"Answer: {data.get('final_answer', 'N/A')[:200]}")
 
 
+def cmd_eval(args: argparse.Namespace) -> None:
+    """Run the framework eval suite, print a summary, and write a report."""
+    from datetime import datetime, timezone
+
+    from morainet.eval import EvalRunner, build_report, core_suite, get_task
+    from morainet.eval.providers import provider_factory
+
+    if args.action == "list":
+        for task in core_suite():
+            tags = ",".join(task.tags)
+            print(f"{task.id:28s} {tags:22s} {task.description}")
+        return
+
+    try:
+        factory, label = provider_factory(args.provider)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        return
+
+    if args.tasks:
+        try:
+            tasks = [get_task(task_id) for task_id in args.tasks]
+        except KeyError as exc:
+            print(f"Error: {exc.args[0]}")
+            return
+    else:
+        tasks = core_suite(tags=args.tags)
+
+    if not tasks:
+        print("No tasks selected.")
+        return
+
+    planned = len(tasks) * args.repeat
+    print(f"Running {len(tasks)} task(s) x {args.repeat} = {planned} run(s) [{label}]")
+    if args.minutes:
+        print(f"  time cap: {args.minutes:g} min")
+
+    started = datetime.now(timezone.utc)
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
+    counter = {"done": 0, "failed": 0}
+    collected: list[Any] = []
+    per_cycle = len(tasks)
+    checkpoint_every = max(0, args.checkpoint_every) * per_cycle
+
+    def progress(result: Any) -> None:
+        counter["done"] += 1
+        collected.append(result)
+        if not result.passed:
+            counter["failed"] += 1
+            detail = "; ".join(result.failures)[:140]
+            print(f"  FAIL {result.task_id} #{result.iteration}: {detail}")
+        if counter["done"] % per_cycle == 0:
+            done = counter["done"]
+            rate = 1 - counter["failed"] / done
+            print(f"  ... {done}/{planned} runs, pass rate {rate:.1%}")
+        if checkpoint_every and counter["done"] % checkpoint_every == 0:
+            # Crash-safe progress: an overnight run that dies at hour 7 still
+            # leaves history behind.
+            partial = build_report(label, args.repeat, list(collected), started)
+            stem = f"eval-{started.astimezone():%Y%m%d-%H%M%S}-r{counter['done'] // per_cycle}"
+            partial.write(args.out, stem=stem)
+            if not args.no_history:
+                partial.append_history(args.history)
+
+    runner = EvalRunner(
+        tasks,
+        timeout_s=args.timeout,
+        provider_factory=factory,
+        label=label,
+        on_result=progress,
+        quiet=not args.verbose,
+    )
+    asyncio.run(runner.arun(repeat=args.repeat, deadline=deadline))
+
+    report = build_report(label, args.repeat, list(collected), started)
+    json_path, md_path = report.write(args.out)
+    if not args.no_history:
+        report.append_history(args.history)
+
+    print("")
+    print(f"pass rate: {report.pass_rate:.1%} ({report.passed}/{report.total}) "
+          f"in {report.duration_s:.1f}s")
+    for stats in report.by_task():
+        if stats.pass_rate < 1.0 or stats.flaky:
+            print(f"  {stats.task_id:28s} {stats.passes}/{stats.runs}")
+    print(f"report: {md_path}")
+    print(f"        {json_path}")
+
+    if report.pass_rate < 1.0 and not args.allow_failures:
+        # Non-zero so CI can gate on it; the report is already on disk.
+        raise SystemExit(1)
+
+
 def cmd_memory(args: argparse.Namespace) -> None:
     """Clean, inspect, or export long-term memory."""
     if args.action == "clean":
@@ -664,6 +757,34 @@ def main(argv: list[str] | None = None) -> None:
                        default="mermaid", help="Output format")
     p_wf.add_argument("--output", "-o", help="Output file (for HTML interactive export)")
 
+    # ── eval ──
+    p_eval = sub.add_parser("eval", help="Run the framework eval suite")
+    p_eval.add_argument("action", choices=["run", "list"], default="run",
+                        nargs="?", help="Action (default: run)")
+    p_eval.add_argument("--repeat", "-r", type=int, default=1,
+                        help="How many times to run the suite (default: 1)")
+    p_eval.add_argument("--minutes", type=float, default=0.0,
+                        help="Stop after this many minutes regardless of --repeat (overnight mode)")
+    p_eval.add_argument("--tag", action="append", dest="tags",
+                        help="Only run tasks carrying this tag (repeatable)")
+    p_eval.add_argument("--task", action="append", dest="tasks",
+                        help="Only run this task id (repeatable)")
+    p_eval.add_argument("--provider", default="scripted",
+                        help="scripted (default) or e.g. ollama:qwen2.5:3b, openai:gpt-4o-mini")
+    p_eval.add_argument("--out", default="evals/reports",
+                        help="Directory for the JSON + Markdown report")
+    p_eval.add_argument("--history", default="evals/history.jsonl",
+                        help="JSONL file appended with one summary line per run")
+    p_eval.add_argument("--no-history", action="store_true", help="Do not append to history")
+    p_eval.add_argument("--checkpoint-every", type=int, default=0,
+                        help="Write a partial report + history line every N suite passes (0 = off)")
+    p_eval.add_argument("--allow-failures", action="store_true",
+                        help="Exit 0 even when checks fail (default: exit 1, for CI gating)")
+    p_eval.add_argument("--timeout", type=float, default=60.0,
+                        help="Per-task timeout in seconds (default: 60)")
+    p_eval.add_argument("--verbose", action="store_true",
+                        help="Keep framework debug logs on (noisy)")
+
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
@@ -677,6 +798,7 @@ def main(argv: list[str] | None = None) -> None:
         "memory": cmd_memory,
         "tool": cmd_tool,
         "workflow": cmd_workflow,
+        "eval": cmd_eval,
     }
     dispatcher[args.command](args)
 
