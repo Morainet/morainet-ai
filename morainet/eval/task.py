@@ -270,6 +270,11 @@ class EvalTask:
     stream: bool = False
     #: The run is expected to fail with this exception type (negative tests).
     expects_error: type[BaseException] | None = None
+    #: The scenario only makes sense with a scripted model — it asserts on the
+    #: exact tool calls a script emits (or deliberately loops forever). Skipped
+    #: instead of failed when a real provider is plugged in, because "the model
+    #: behaved differently than the script" is not a framework defect.
+    scripted_only: bool = False
     tags: tuple[str, ...] = ()
     description: str = ""
 

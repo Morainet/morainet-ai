@@ -59,6 +59,8 @@ class TaskResult:
     tokens: int = 0
     elapsed_ms: float = 0.0
     error: str | None = None
+    #: Not executed because the task is scripted-only and a real provider runs.
+    skipped: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -96,6 +98,15 @@ class EvalRunner:
         self.quiet = quiet
 
     async def arun_task(self, task: EvalTask, iteration: int = 0) -> TaskResult:
+        if self.provider_factory is not None and task.scripted_only:
+            return TaskResult(
+                task_id=task.id,
+                tags=task.tags,
+                iteration=iteration,
+                passed=False,
+                skipped=True,
+            )
+
         started = time.perf_counter()
         outcome = EvalOutcome()
 

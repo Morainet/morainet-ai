@@ -355,7 +355,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
     started = datetime.now(timezone.utc)
     deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
-    counter = {"done": 0, "failed": 0}
+    counter = {"done": 0, "failed": 0, "skipped": 0}
     collected: list[Any] = []
     per_cycle = len(tasks)
     checkpoint_every = max(0, args.checkpoint_every) * per_cycle
@@ -363,14 +363,17 @@ def cmd_eval(args: argparse.Namespace) -> None:
     def progress(result: Any) -> None:
         counter["done"] += 1
         collected.append(result)
-        if not result.passed:
+        if result.skipped:
+            counter["skipped"] += 1
+        elif not result.passed:
             counter["failed"] += 1
             detail = "; ".join(result.failures)[:140]
             print(f"  FAIL {result.task_id} #{result.iteration}: {detail}")
         if counter["done"] % per_cycle == 0:
-            done = counter["done"]
-            rate = 1 - counter["failed"] / done
-            print(f"  ... {done}/{planned} runs, pass rate {rate:.1%}")
+            # Skipped runs measure nothing, so keep them out of the rate.
+            executed = counter["done"] - counter["skipped"]
+            rate = 1 - counter["failed"] / executed if executed else 1.0
+            print(f"  ... {counter['done']}/{planned} runs, pass rate {rate:.1%}")
         if checkpoint_every and counter["done"] % checkpoint_every == 0:
             # Crash-safe progress: an overnight run that dies at hour 7 still
             # leaves history behind.
@@ -396,11 +399,14 @@ def cmd_eval(args: argparse.Namespace) -> None:
         report.append_history(args.history)
 
     print("")
-    print(f"pass rate: {report.pass_rate:.1%} ({report.passed}/{report.total}) "
-          f"in {report.duration_s:.1f}s")
+    print(f"pass rate: {report.pass_rate:.1%} ({report.passed}/{report.executed}) "
+          f"in {report.duration_s:.1f}s"
+          + (f" · {report.skipped} skipped" if report.skipped else ""))
     for stats in report.by_task():
         if stats.pass_rate < 1.0 or stats.flaky:
             print(f"  {stats.task_id:28s} {stats.passes}/{stats.runs}")
+    if report.skipped_tasks():
+        print(f"  skipped (scripted-only): {', '.join(report.skipped_tasks())}")
     print(f"report: {md_path}")
     print(f"        {json_path}")
 

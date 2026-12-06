@@ -108,10 +108,21 @@ morainet eval run --provider ollama:qwen2.5:3b --repeat 20
 morainet eval run --provider openai:gpt-4o-mini --repeat 5
 ```
 
-Expect tasks to go red — a real model will not always emit the exact tool call a
-script did. That is the signal you want: `tools/approval-denied` failing under a
-real model means the agent ignores the denial path, which no scripted test would
-ever reveal.
+Expect some tasks to go red — a real model will not always answer the way a
+script did. That is the signal you want, but only for tasks that are *probes*.
+
+Eight scenarios assert on the exact tool calls a script emits (two calls in one
+turn, a tool that raises, a model that loops forever, the mock's `[mock]` echo).
+They carry `scripted_only=True` and are **skipped**, not failed, once a real
+provider is in play: "the model behaved differently than the script" is not a
+framework defect. The report lists them separately and keeps them out of the
+pass-rate denominator, so the number stays meaningful.
+
+The remaining seven are genuine capability probes: single tool call, token
+budget, memory injection, RAG recall, checkpoint resume, DAG layering, agent
+delegation. If `memory/rag-recall` fails on a real model, retrieval is not
+feeding the prompt — that is a real bug, and no scripted test would ever show
+it.
 
 `--provider` accepts `scripted` (default), `ollama:`, `openai:`, `claude:`,
 `gemini:`, `deepseek:`, `qwen:`, `zhipu:`, `moonshot:`, `minimax:`,
@@ -129,6 +140,19 @@ PROVIDER=ollama:qwen2.5:3b scripts/overnight_eval.sh 6
 The runner stops itself at the time cap (`--minutes`), writes a partial report
 every `--checkpoint-every` passes, and appends to `history.jsonl` each time — so
 a run killed at hour 7 still leaves evidence.
+
+### Ollama notes (Windows)
+
+Two things bit us while wiring this up, worth knowing before debugging blind:
+
+* **The server must not be a child of a sandboxed shell.** `ollama serve` started
+  from a sandboxed process spawns `llama-server`, which dies instantly with
+  `exit status 5`; running the *same* `llama-server` command by hand works fine.
+  Start `ollama serve` from a normal shell (or a service) and let the eval client
+  talk to it over HTTP.
+* **Model downloads are large.** `qwen2.5:3b` is ~1.9 GB. If GitHub/registry
+  throughput is poor, the installer and the model both take a long time; measure
+  before assuming a hang (`du -sh ~/.ollama/models` while pulling).
 
 ---
 

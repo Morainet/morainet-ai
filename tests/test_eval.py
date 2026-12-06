@@ -32,6 +32,38 @@ from morainet.eval.report import EvalReport
 from morainet.providers.mock import MockProvider
 
 
+async def test_scripted_only_tasks_are_skipped_with_real_provider():
+    """Scenarios that assert on a script's exact tool calls must not go red.
+
+    With a real provider plugged in, "the model behaved differently than the
+    script" is not a framework defect — those tasks are skipped, not failed.
+    """
+    tasks = core_suite()
+    results = await EvalRunner(tasks, provider_factory=lambda: MockProvider()).arun()
+    skipped = [r.task_id for r in results if r.skipped]
+    expected = {t.id for t in tasks if t.scripted_only}
+    assert set(skipped) == expected
+    assert expected, "expected some tasks to be scripted-only"
+
+
+async def test_skipped_runs_are_excluded_from_pass_rate():
+    report = build_report(
+        "ollama:test",
+        1,
+        [_result("real", True), TaskResult(
+            task_id="scripted", tags=("tools",), iteration=0, passed=False, skipped=True,
+        )],
+        datetime.now(timezone.utc),
+    )
+    assert report.total == 2
+    assert report.executed == 1
+    assert report.skipped == 1
+    assert report.pass_rate == 1.0          # skipped does not drag the rate down
+    assert report.failures() == []
+    assert report.skipped_tasks() == ["scripted"]
+    assert "1 skipped" in report.to_markdown()
+
+
 # ---------------------------------------------------------------------------
 # The suite must be green in scripted mode
 # ---------------------------------------------------------------------------

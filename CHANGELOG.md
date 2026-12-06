@@ -12,6 +12,7 @@
   - `EvalReport` 输出 JSON + Markdown（每任务通过率、p50/p95、标签维度、flaky 列表、失败聚合），并追加 `history.jsonl` 作为趋势序列。
   - CLI：`morainet eval run|list`，支持 `--repeat` / `--minutes` / `--tag` / `--task` / `--provider` / `--checkpoint-every`（整夜跑时每 N 轮落盘，进程被杀也不丢证据）。
   - `--provider` 可从 `scripted` 切到 `ollama:` / `openai:` / `claude:` / `gemini:` 等，同一套任务即变能力探针。
+  - **scripted-only 语义**：8 个任务断言的是脚本发出的确切工具调用（一轮双调用、必然抛错的工具、无限循环、`[mock]` 回显）。接真模型时它们标为 `scripted_only` 并**跳过**而不是判红——「模型没按脚本走」不是框架缺陷。报告把跳过项单列，并从通过率分母中剔除，避免真模型跑出一份全是噪音的红报告。
   - 新增 `tests/test_eval.py`（17 项），其中 5 项是**反向对照**：故意写错断言、让构建抛错、让任务超时，验证闭环真的会红。
   - `scripts/overnight_eval.sh` + `examples/eval_quickstart.py` + `docs/eval-harness.md`。
 - **`@tool` 装饰器补重载** —— 之前返回 `Any`，`mypy --strict` 会把每个被装饰函数判为 untyped；补 `@overload` 后 `@tool` 与 `@tool(dangerous=True)` 都有确切类型。

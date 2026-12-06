@@ -65,12 +65,21 @@ class EvalReport:
         return len(self.results)
 
     @property
+    def skipped(self) -> int:
+        return sum(1 for r in self.results if r.skipped)
+
+    @property
+    def executed(self) -> int:
+        """Runs that actually measured something (skipped tasks excluded)."""
+        return self.total - self.skipped
+
+    @property
     def passed(self) -> int:
         return sum(1 for r in self.results if r.passed)
 
     @property
     def pass_rate(self) -> float:
-        return self.passed / self.total if self.total else 0.0
+        return self.passed / self.executed if self.executed else 0.0
 
     @property
     def duration_s(self) -> float:
@@ -79,6 +88,8 @@ class EvalReport:
     def by_task(self) -> list[TaskStats]:
         buckets: dict[str, TaskStats] = {}
         for result in self.results:
+            if result.skipped:
+                continue
             stats = buckets.setdefault(result.task_id, TaskStats(result.task_id, 0, 0))
             stats.runs += 1
             stats.passes += int(result.passed)
@@ -89,16 +100,21 @@ class EvalReport:
     def by_tag(self) -> dict[str, tuple[int, int]]:
         buckets: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         for result in self.results:
+            if result.skipped:
+                continue
             for tag in result.tags:
                 buckets[tag][0] += 1
                 buckets[tag][1] += int(result.passed)
         return {tag: (passes, runs) for tag, (runs, passes) in buckets.items()}
 
+    def skipped_tasks(self) -> list[str]:
+        return sorted({r.task_id for r in self.results if r.skipped})
+
     def flaky_tasks(self) -> list[str]:
         return [s.task_id for s in self.by_task() if s.flaky]
 
     def failures(self) -> list[TaskResult]:
-        return [r for r in self.results if not r.passed]
+        return [r for r in self.results if not r.passed and not r.skipped]
 
     # --- serialisation ----------------------------------------------------
 
@@ -110,8 +126,11 @@ class EvalReport:
             "finished_at": self.finished_at.isoformat(),
             "duration_s": round(self.duration_s, 3),
             "total": self.total,
+            "executed": self.executed,
+            "skipped": self.skipped,
             "passed": self.passed,
             "pass_rate": round(self.pass_rate, 4),
+            "skipped_tasks": self.skipped_tasks(),
             "tasks": [
                 {
                     "task_id": s.task_id,
@@ -137,8 +156,10 @@ class EvalReport:
             f"# Morainet eval — {self.label}",
             "",
             f"- started: `{self.started_at.astimezone():%Y-%m-%d %H:%M:%S}`",
-            f"- repeat: {self.repeat} · runs: {self.total} · duration: {self.duration_s:.1f}s",
-            f"- **pass rate: {self.pass_rate:.1%}** ({self.passed}/{self.total})",
+            f"- repeat: {self.repeat} · runs: {self.total} · executed: {self.executed} "
+            f"· duration: {self.duration_s:.1f}s",
+            f"- **pass rate: {self.pass_rate:.1%}** ({self.passed}/{self.executed})"
+            + (f" · {self.skipped} skipped" if self.skipped else ""),
             "",
             "## Tasks",
             "",
@@ -163,9 +184,18 @@ class EvalReport:
             lines += ["", "## Flaky (passes sometimes — treat as unstable)", ""]
             lines += [f"- `{task}`" for task in flaky]
 
+        skipped = self.skipped_tasks()
+        if skipped:
+            lines += [
+                "",
+                "## Skipped (scripted-only scenario, real provider in use)",
+                "",
+            ]
+            lines += [f"- `{task}`" for task in skipped]
+
         failures = self.failures()
         if failures:
-            lines += ["", f"## Failures ({len(failures)} of {self.total} runs)", ""]
+            lines += ["", f"## Failures ({len(failures)} of {self.executed} runs)", ""]
             seen: dict[str, int] = defaultdict(int)
             for failure in failures:
                 key = f"{failure.task_id} :: {'; '.join(failure.failures) or failure.error or '?'}"
@@ -200,6 +230,8 @@ class EvalReport:
             "label": self.label,
             "repeat": self.repeat,
             "total": self.total,
+            "executed": self.executed,
+            "skipped": self.skipped,
             "passed": self.passed,
             "pass_rate": round(self.pass_rate, 4),
             "duration_s": round(self.duration_s, 3),
