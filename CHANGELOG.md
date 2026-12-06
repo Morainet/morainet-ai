@@ -23,6 +23,17 @@
 - **顶层补导出核心模型** —— `Context` / `Role` / `Step` / `StepStatus` / `ToolCall` 之前只能从 `morainet.core` 拿到，而 `AgentResult.steps` 返回的正是 `Step`，用户写类型注解时被迫下钻子包；现与 `Agent` / `Message` / `Usage` 一起从顶层导出。
 - **CLI `morainet trace export --from-store`** 真正可用 —— 原先是 `FIXME` 占位，现支持 `sqlite` / `file` / `redis` / `postgres` 四种存储，新增 `--limit`（`0` 表示全部），导出格式与 `trace merge` 兼容。
 
+### 安全
+
+- **队列载荷的反序列化收口**：分散式 DAG 通过 `cloudpickle` 把节点函数发给 worker，`pickle.loads` 直接还原等于「谁能写队列谁就能执行代码」。新增 `morainet/distributed/serialization.py`：
+  - 受限 `Unpickler` 拒绝 `subprocess` / `ctypes` / `pty` / `runpy` / `multiprocessing` 等模块与 `os.system` / `builtins.eval` / `builtins.exec` / `builtins.open` 等全局量；
+  - `MORAINET_DISTRIBUTED_STRICT=1` 可完全关闭代码载荷，只允许 worker 上已存在的可导入函数；
+  - 模块文档写明剩余风险与部署要求（broker 访问等同于 worker 的 shell 权限），不做「沙箱」的虚假承诺。
+- **SQL 标识符校验**：表名 / schema 名无法参数化，只能拼进语句。新增 `morainet/identifiers.py`，`PgVectorStore` 与 `PostgresCheckpointStore` 在构造时校验（并允许 `schema.table` 形式），所有 SQL 拼接统一走 `sql_with_identifier()`——非法名（`users; DROP TABLE ...`）直接拒绝。
+- **MD5 标注非安全用途**：一致性哈希 / 特征哈希 / 文档 id 用 MD5 是合理的，补 `usedforsecurity=False` 让扫描器与读者都不必再猜。
+- **`bandit` 接入 CI**（`bandit -r morainet -ll`），并加入 `dev` extras，防止这类问题回潮。
+- 新增 `tests/test_security_guards.py`：注入型标识符被拒、合法标识符通过、`pickle.dumps(eval)` / `subprocess.Popen` 载荷被拒、strict 模式生效、lambda 仍可正常往返。
+
 ### 修复
 
 - **Gemini 多模态适配器三处错误**：

@@ -33,6 +33,9 @@ jobs:
       - name: Type check (mypy)
         run: mypy morainet
 
+      - name: Security scan (bandit)
+        run: bandit -r morainet -ll -q
+
       - name: Test (pytest + coverage gate)
         run: pytest --cov=morainet --cov-report=term-missing
 

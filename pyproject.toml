@@ -57,6 +57,7 @@ dev = [
     # findings unrelated to current changes. Keep CI and local in lockstep.
     "ruff==0.15.17",
     "mypy>=1.10",
+    "bandit>=1.7",
 ]
 
 [project.scripts]

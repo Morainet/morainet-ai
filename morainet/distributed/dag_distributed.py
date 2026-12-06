@@ -24,7 +24,6 @@ Usage::
 from __future__ import annotations
 
 import asyncio
-import base64
 import inspect
 import json
 import time
@@ -116,8 +115,9 @@ class TaskEnvelope:
         # Try to serialise via import path; fallback to pickle
         func_code = ""
         try:
-            import cloudpickle
-            func_code = base64.b64encode(cloudpickle.dumps(func)).decode()
+            from morainet.distributed.serialization import encode_callable
+
+            func_code = encode_callable(func)
         except ImportError:
             pass
 
@@ -143,11 +143,18 @@ class TaskEnvelope:
                     return getattr(mod, parts[1])
                 except Exception:
                     pass
-        # Fallback: pickle
+        # Fallback: a shipped callable. Deserialising executes code, so this goes
+        # through the restricted unpickler rather than pickle.loads directly.
         if self.function_code:
+            from morainet.distributed.serialization import UnsafePayloadError, decode_callable
+
             try:
-                import cloudpickle
-                return cloudpickle.loads(base64.b64decode(self.function_code))
+                return decode_callable(self.function_code)
+            except UnsafePayloadError as exc:
+                raise MorainetError(
+                    f"Refusing task payload for node '{self.node_name}': {exc}. "
+                    f"Register the function in an importable module instead."
+                ) from exc
             except Exception:
                 pass
         raise MorainetError(

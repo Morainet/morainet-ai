@@ -38,7 +38,7 @@ class HashEmbedder(Embedder):
     async def embed(self, text: str) -> list[float]:
         vec = [0.0] * self.dim
         for feat in _features(text):
-            digest = hashlib.md5(feat.encode("utf-8")).digest()
+            digest = hashlib.md5(feat.encode("utf-8"), usedforsecurity=False).digest()
             idx = int.from_bytes(digest[:4], "big") % self.dim
             sign = 1.0 if digest[4] & 1 else -1.0
             vec[idx] += sign

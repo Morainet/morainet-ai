@@ -311,7 +311,7 @@ class MultimodalRAG:
                 chunks = self._chunk(content)
                 stem = txt_path.stem.lower()
                 for i, chunk in enumerate(chunks):
-                    doc_id = hashlib.md5(f"{txt_path}:{i}".encode()).hexdigest()[:12]
+                    doc_id = hashlib.md5(f"{txt_path}:{i}".encode(), usedforsecurity=False).hexdigest()[:12]
                     images = image_map.get(stem, [])
                     documents.append(MultimodalDocument(
                         id=doc_id,
@@ -338,7 +338,7 @@ class MultimodalRAG:
                     if self.captioner:
                         caption = await self.captioner.caption(src)
                     imgs.append({"path": src, "caption": caption})
-            doc_id = hashlib.md5(f"manual:{i}".encode()).hexdigest()[:12]
+            doc_id = hashlib.md5(f"manual:{i}".encode(), usedforsecurity=False).hexdigest()[:12]
             meta = metadata_list[i] if metadata_list and i < len(metadata_list) else {}
             documents.append(MultimodalDocument(id=doc_id, text=text, images=imgs, metadata=meta))
         return await self.retriever.index(documents)

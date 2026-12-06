@@ -226,8 +226,13 @@ class SQLiteAuditStore(AuditStore):
             clauses.append("action = ?")
             params.append(action)
 
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT * FROM audit_log {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+        # `clauses` only ever holds the literal strings built above and every
+        # value is bound as a `?` parameter, so nothing here is caller-controlled
+        # SQL — the interpolation is structural, not data.
+        sql = "SELECT * FROM audit_log"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY timestamp DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
 
         def _query() -> list[AuditEntry]:

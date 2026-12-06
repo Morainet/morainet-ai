@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from morainet.identifiers import sql_with_identifier, validate_sql_identifier
 from morainet.persistence.checkpoint import Checkpoint, CheckpointStore
 
 
@@ -36,7 +37,8 @@ class PostgresCheckpointStore(CheckpointStore):
         max_conn: int = 5,
     ) -> None:
         self._dsn = dsn
-        self._schema = schema
+        # Interpolated into every statement, so it must be a plain identifier.
+        self._schema = validate_sql_identifier(schema, what="schema name")
         self._min_conn = min_conn
         self._max_conn = max_conn
         self._pool: Any = None
@@ -71,30 +73,33 @@ class PostgresCheckpointStore(CheckpointStore):
 
     async def _create_table(self) -> None:
         async with self._pool.connection() as conn:
-            await conn.execute(f"""
-                CREATE TABLE IF NOT EXISTS {self._table_name} (
+            await conn.execute(sql_with_identifier("""
+                CREATE TABLE IF NOT EXISTS {table} (
                     trace_id    TEXT PRIMARY KEY,
                     data        JSONB NOT NULL,
                     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
-            """)
+            """, table=self._table_name))
             # Index on created_at for cleanup queries
-            await conn.execute(f"""
+            await conn.execute(sql_with_identifier("""
                 CREATE INDEX IF NOT EXISTS idx_morainet_checkpoints_created_at
-                ON {self._table_name} (created_at)
-            """)
+                ON {table} (created_at)
+            """, table=self._table_name))
         self._table_created = True
 
     async def save(self, checkpoint: Checkpoint) -> None:
         pool = await self._ensure_pool()
         async with pool.connection() as conn:
             await conn.execute(
-                f"""INSERT INTO {self._table_name} (trace_id, data, updated_at)
+                sql_with_identifier(
+                    """INSERT INTO {table} (trace_id, data, updated_at)
                     VALUES (%s, %s, NOW())
                     ON CONFLICT (trace_id) DO UPDATE SET
                         data = EXCLUDED.data,
                         updated_at = NOW()""",
+                    table=self._table_name,
+                ),
                 (checkpoint.trace_id, json.dumps(checkpoint.model_dump(mode="json"))),
             )
 
@@ -103,7 +108,9 @@ class PostgresCheckpointStore(CheckpointStore):
         async with pool.connection() as conn:
             row = await (
                 await conn.execute(
-                    f"SELECT data FROM {self._table_name} WHERE trace_id = %s",
+                    sql_with_identifier(
+                        "SELECT data FROM {table} WHERE trace_id = %s", table=self._table_name
+                    ),
                     (trace_id,),
                 )
             ).fetchone()
@@ -116,7 +123,9 @@ class PostgresCheckpointStore(CheckpointStore):
         pool = await self._ensure_pool()
         async with pool.connection() as conn:
             result = await conn.execute(
-                f"DELETE FROM {self._table_name} WHERE trace_id = %s",
+                sql_with_identifier(
+                    "DELETE FROM {table} WHERE trace_id = %s", table=self._table_name
+                ),
                 (trace_id,),
             )
             return result.rowcount is not None and result.rowcount > 0
@@ -127,8 +136,11 @@ class PostgresCheckpointStore(CheckpointStore):
         async with pool.connection() as conn:
             rows = await (
                 await conn.execute(
-                    f"SELECT trace_id FROM {self._table_name} "
-                    "ORDER BY updated_at DESC LIMIT %s OFFSET %s",
+                    sql_with_identifier(
+                        "SELECT trace_id FROM {table} "
+                        "ORDER BY updated_at DESC LIMIT %s OFFSET %s",
+                        table=self._table_name,
+                    ),
                     (limit, offset),
                 )
             ).fetchall()
@@ -139,7 +151,10 @@ class PostgresCheckpointStore(CheckpointStore):
         pool = await self._ensure_pool()
         async with pool.connection() as conn:
             result = await conn.execute(
-                f"DELETE FROM {self._table_name} WHERE updated_at < NOW() - INTERVAL '%s days'",
+                sql_with_identifier(
+                    "DELETE FROM {table} WHERE updated_at < NOW() - INTERVAL '%s days'",
+                    table=self._table_name,
+                ),
                 (str(days),),
             )
             return result.rowcount or 0

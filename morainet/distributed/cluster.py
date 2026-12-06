@@ -169,7 +169,7 @@ class ConsistentHashRing:
 
     def _hash(self, key: str) -> int:
         """MD5-based hash, returns 32-bit int."""
-        return int(hashlib.md5(key.encode()).hexdigest(), 16) & 0xFFFFFFFF
+        return int(hashlib.md5(key.encode(), usedforsecurity=False).hexdigest(), 16) & 0xFFFFFFFF
 
     def add_member(self, member_id: str, weight: float = 1.0) -> None:
         """Add a member to the ring with optional weight."""
@@ -258,7 +258,7 @@ class SessionShard:
     range_end: int
 
     def contains(self, trace_id: str) -> bool:
-        h = int(hashlib.md5(trace_id.encode()).hexdigest(), 16) & 0xFFFFFFFF
+        h = int(hashlib.md5(trace_id.encode(), usedforsecurity=False).hexdigest(), 16) & 0xFFFFFFFF
         if self.range_start <= self.range_end:
             return self.range_start <= h <= self.range_end
         # Wrap-around range

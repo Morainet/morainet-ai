@@ -10,6 +10,7 @@ import uuid
 from typing import Any
 
 from morainet.exceptions import MemoryStoreError
+from morainet.identifiers import sql_with_identifier, validate_sql_identifier
 from morainet.memory.base import VectorStore
 
 # ---------------------------------------------------------------------------
@@ -49,30 +50,40 @@ class PgVectorStore(VectorStore):
             ) from exc
 
         self._conn_string = connection_string
-        self._table_name = table_name
+        # Interpolated into every statement, so it must be a plain identifier.
+        try:
+            self._table_name = validate_sql_identifier(table_name, what="table name")
+        except ValueError as exc:
+            raise MemoryStoreError(str(exc)) from exc
+        if not isinstance(dimension, int) or dimension <= 0:
+            raise MemoryStoreError(f"dimension must be a positive int, got {dimension!r}")
         self._dimension = dimension
 
         # Create table if not exists (synchronous init is fine here)
         conn = psycopg2.connect(connection_string)
         register_vector(conn)
         cur = conn.cursor()
-        cur.execute(
-            f"""
-            CREATE TABLE IF NOT EXISTS {table_name} (
+        # `DIMENSION` is a validated positive int; `{table}` goes through
+        # sql_with_identifier, which re-validates it.
+        ddl = """
+            CREATE TABLE IF NOT EXISTS {table} (
                 id TEXT PRIMARY KEY,
                 text TEXT NOT NULL,
-                embedding vector({dimension}),
+                embedding vector(DIMENSION),
                 meta JSONB DEFAULT '{{}}'
             )
-            """
-        )
+            """.replace("DIMENSION", str(self._dimension))
+        cur.execute(sql_with_identifier(ddl, table=self._table_name))
         # Create index if not exists
         cur.execute(
-            f"""
-            CREATE INDEX IF NOT EXISTS {table_name}_embedding_idx
-            ON {table_name} USING ivfflat (embedding vector_cosine_ops)
-            WITH (lists = 100)
-            """
+            sql_with_identifier(
+                """
+            CREATE INDEX IF NOT EXISTS {index} ON {table}
+            USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)
+            """,
+                index=f"{self._table_name}_embedding_idx",
+                table=self._table_name,
+            )
         )
         conn.commit()
         cur.close()
@@ -93,7 +104,10 @@ class PgVectorStore(VectorStore):
         conn = self._connect()
         cur = conn.cursor()
         cur.execute(
-            f"INSERT INTO {self._table_name} (id, text, embedding, meta) VALUES (%s, %s, %s, %s)",
+            sql_with_identifier(
+                "INSERT INTO {table} (id, text, embedding, meta) VALUES (%s, %s, %s, %s)",
+                table=self._table_name,
+            ),
             (item_id, text, embedding, json.dumps(meta or {})),
         )
         conn.commit()
@@ -105,12 +119,15 @@ class PgVectorStore(VectorStore):
         conn = self._connect()
         cur = conn.cursor()
         cur.execute(
-            f"""
+            sql_with_identifier(
+                """
             SELECT id, text, meta, 1.0 - (embedding <=> %s::vector) AS score
-            FROM {self._table_name}
+            FROM {table}
             ORDER BY embedding <=> %s::vector
             LIMIT %s
             """,
+                table=self._table_name,
+            ),
             (embedding, embedding, top_k),
         )
         rows = cur.fetchall()
@@ -124,7 +141,10 @@ class PgVectorStore(VectorStore):
     async def delete(self, item_id: str) -> bool:
         conn = self._connect()
         cur = conn.cursor()
-        cur.execute(f"DELETE FROM {self._table_name} WHERE id = %s", (item_id,))
+        cur.execute(
+            sql_with_identifier("DELETE FROM {table} WHERE id = %s", table=self._table_name),
+            (item_id,),
+        )
         deleted: bool = cur.rowcount > 0
         conn.commit()
         cur.close()
@@ -134,7 +154,9 @@ class PgVectorStore(VectorStore):
     async def count(self) -> int:
         conn = self._connect()
         cur = conn.cursor()
-        cur.execute(f"SELECT COUNT(*) FROM {self._table_name}")
+        cur.execute(
+            sql_with_identifier("SELECT COUNT(*) FROM {table}", table=self._table_name)
+        )
         row = cur.fetchone()
         cur.close()
         conn.close()
