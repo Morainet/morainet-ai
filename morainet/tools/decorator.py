@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any, Callable
+from typing import Any, Callable, overload
 
 from morainet.exceptions import ToolExecutionError, ToolValidationError
 from morainet.tools.schema import generate_schema
@@ -72,7 +72,19 @@ class Tool:
         return self.func(*args, **kwargs)
 
 
-def tool(func: Callable[..., Any] | None = None, *, dangerous: bool = False) -> Any:
+@overload
+def tool(func: Callable[..., Any], *, dangerous: bool = False) -> Tool: ...
+
+
+@overload
+def tool(
+    func: None = None, *, dangerous: bool = False
+) -> Callable[[Callable[..., Any]], Tool]: ...
+
+
+def tool(
+    func: Callable[..., Any] | None = None, *, dangerous: bool = False
+) -> Any:
     """Register a function as a Tool.
 
     Usage::
@@ -84,6 +96,9 @@ def tool(func: Callable[..., Any] | None = None, *, dangerous: bool = False) -> 
         @tool(dangerous=True)
         def delete_file(path: str) -> str:
             ...
+
+    The overloads matter: without them the decorator is ``Any``, so
+    ``mypy --strict`` flags every decorated function as untyped.
     """
 
     def wrap(f: Callable[..., Any]) -> Tool:
