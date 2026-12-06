@@ -246,10 +246,14 @@ async def test_steps_survive_an_aborted_run():
         query="q",
         build=lambda provider: _AbortsAfterOneStep(),
         checks=[failed_steps_at_least(1)],
+        # The abort is a legitimate ending here; the contract under test is that
+        # the tool failure was recorded before it.
+        tolerates=(RuntimeError,),
     )
     [result] = await EvalRunner([task]).arun()
     assert result.steps == 1, "step recorded before the abort was lost"
-    assert any("did not converge" in f for f in result.failures)
+    assert result.passed, f"tolerated abort still failed the run: {result.failures}"
+    assert result.error is not None and "did not converge" in result.error
 
 
 # ---------------------------------------------------------------------------

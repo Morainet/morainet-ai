@@ -192,7 +192,7 @@ class EvalRunner:
                     f"expected {task.expects_error.__name__}, got "
                     f"{type(error).__name__}: {error}"
                 )
-        elif error is not None:
+        elif error is not None and not isinstance(error, task.tolerates):
             failures.append(f"run raised {type(error).__name__}: {error}")
 
         for check in task.checks:

@@ -321,6 +321,10 @@ class EvalTask:
     stream: bool = False
     #: The run is expected to fail with this exception type (negative tests).
     expects_error: type[BaseException] | None = None
+    #: Exceptions that are a legitimate ending for this scenario, not a defect.
+    #: Used when either outcome proves the contract: "the tool failure was
+    #: recorded" holds whether the agent gave up or hit max_steps first.
+    tolerates: tuple[type[BaseException], ...] = ()
     #: The scenario only makes sense with a scripted model — it asserts on the
     #: exact tool calls a script emits (or deliberately loops forever). Skipped
     #: instead of failed when a real provider is plugged in, because "the model

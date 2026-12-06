@@ -143,6 +143,12 @@ and false the moment the model retries a broken tool. Prefer invariants:
 | `step_count(2)` | `step_count(2, 8)` (lower bound is the contract) |
 | `cached_steps(1)` | `cache_saves_repeats()` — every repeat after the first is a cache hit |
 | `tool_sequence("a", "b")` | `tool_sequence_prefix("a", "b")` |
+| — | `tolerates=(MaxStepsExceededError,)` when either ending is legitimate |
+
+`tolerates` matters for scenarios where two outcomes both prove the contract:
+"the tool failure was recorded" holds whether the agent gave up or exhausted its
+step budget. Declaring it keeps the run green without weakening the assertion —
+the checks still have to pass.
 
 The first real-model run failed exactly this way: the model retried the failing
 tool, producing two failed steps where the script produced one. The framework was

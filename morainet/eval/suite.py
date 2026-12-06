@@ -239,6 +239,9 @@ def task_tool_error() -> EvalTask:
         query="Run the query.",
         description="Tool exceptions become structured step errors, root cause preserved.",
         build=build,
+        # A real model may keep retrying until max_steps stops it. Either ending
+        # exercises the contract under test: the failure must be recorded.
+        tolerates=(MaxStepsExceededError,),
         tags=("tools", "errors"),
         checks=[
             failed_steps_at_least(1),
