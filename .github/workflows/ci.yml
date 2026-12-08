@@ -54,7 +54,7 @@ jobs:
         run: |
           for f in examples/*.py; do
             echo "::group::$f"
-            python "$f"
+            timeout 120 python "$f"
             echo "::endgroup::"
           done
 
