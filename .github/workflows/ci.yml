@@ -60,3 +60,33 @@ jobs:
 
       - name: Eval harness (framework contracts)
         run: morainet eval run --repeat 3 --out evals/reports --history evals/history.jsonl
+
+  # fakeredis covers command semantics; this covers the real thing — the store
+  # used to be exercised only by a hand-written fake that mirrored whatever it
+  # called, so nobody noticed the KEYS sweep.
+  live-redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Redis checkpoint store (live)
+        env:
+          MORAINET_REDIS_URL: redis://localhost:6379/0
+        run: pytest -m live tests/test_redis_checkpoint_semantics.py -q

@@ -8,6 +8,7 @@ services.
 
 import asyncio
 import hashlib
+import sys
 from collections import Counter
 from typing import cast
 from types import SimpleNamespace
@@ -601,9 +602,13 @@ class TestTaskResult:
 
 
 class TestRedisBackend:
-    def test_client_import_error_without_redis(self) -> None:
+    def test_client_import_error_without_redis(self, monkeypatch) -> None:
+        # Force the absence: asserting it by *not installing* redis made the test
+        # depend on the machine, so it failed for anyone with the extra installed.
+        monkeypatch.setitem(sys.modules, "redis", None)
+        monkeypatch.setitem(sys.modules, "redis.asyncio", None)
         backend = RedisBackend()
-        with pytest.raises(ImportError):
+        with pytest.raises(ImportError, match="redis"):
             _ = backend.client
 
     @pytest.mark.asyncio
@@ -895,9 +900,11 @@ class TestDistributedProgressScheduler:
 
 
 class TestHeartbeatCheckpointStore:
-    def test_client_import_error_without_redis(self) -> None:
+    def test_client_import_error_without_redis(self, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "redis", None)
+        monkeypatch.setitem(sys.modules, "redis.asyncio", None)
         store = HeartbeatCheckpointStore()
-        with pytest.raises(ImportError):
+        with pytest.raises(ImportError, match="redis"):
             _ = store.client
 
 

@@ -25,6 +25,14 @@
 
 ### 修复
 
+- **`RedisCheckpointStore` 真正跑过一遍**（此前只用「随实现而写」的假对象测过）：
+  - `list_trace_ids` 用 `KEYS` 遍历键空间 —— 它会**阻塞整个 Redis 实例**，共享实例上会让其他客户端停顿。改用 `SCAN` 增量遍历；分页仍对全量 id 排序后切片（先按 `limit` 截断再排序会导致翻页错乱）。
+  - 显式请求 `protocol=2`：redis-py 5+ 默认 RESP3，对不支持 `HELLO` 的服务端（Redis 6 及更早，典型是 Windows 构建）**每条命令都打印一条弃用警告**。RESP2 到处都支持，直接指定而不是回退。
+- **四个「缺依赖」测试改写成确定性模拟**：其中两个（`RedisBackend` / `HeartbeatCheckpointStore`）根本没有 monkeypatch，只因为当时没装 `redis` 才通过 —— 一旦把 `redis` 装进 dev extras 立刻变红；另两个是「装了就直接 skip」，恰好在最该验证的时候消失。统一改成 `monkeypatch.setitem(sys.modules, "redis", None)`，安装与否都验证安装提示。
+- 新增 `tests/test_redis_checkpoint_semantics.py`（13 个用例 + 1 个 live）：用 `fakeredis` 跑真实命令语义（SCAN 游标、TTL、glob 匹配），并断言构造时请求了 RESP2。CI 新增 `live-redis` 任务，起一个真实 `redis:7` 容器跑 `-m live`。
+
+### 修复
+
 - **`scripts/` 运维脚本补测试与加固**（此前只有 lint，逻辑无断言）：
   - `overnight_eval.sh`：小时数原先直接插进 awk 程序 —— `1; system(...)` 是可执行的，`abc` 会静默变成 0 分钟的「成功」运行。现在先校验 `^[0-9]+([.][0-9]+)?$`，再用 `awk -v` 传值，0 分钟直接报错退出（退出码 2，且在任何副作用之前）。
   - `sync_wiki.sh`：`cp "$SRC"/*.md` 在没有页面时会把通配符原样传给 `cp`，报一个看不懂的错；现在先检查再复制。`git push` 改为 `-u origin HEAD`，克隆空 wiki 时没有追踪分支也推得上去。**修掉一个会骗人的行为**：`trap 'rm -rf "$TMP"'` 的清理失败会覆盖退出码 —— 同步成功、删除失败时调用方看到的是失败。

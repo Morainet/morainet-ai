@@ -8,6 +8,7 @@ absent.
 from __future__ import annotations
 
 import fnmatch
+import sys
 
 import pytest
 
@@ -44,8 +45,11 @@ class FakeRedis:
     async def delete(self, key):
         return 1 if self.data.pop(key, None) is not None else 0
 
-    async def keys(self, pattern):
-        return [k for k in self.data if fnmatch.fnmatch(k, pattern)]
+    async def scan_iter(self, match="*", count=10):
+        # The store pages with SCAN; the fake yields in the same arbitrary order.
+        for key in list(self.data):
+            if fnmatch.fnmatch(key, match):
+                yield key
 
     async def aclose(self):
         self.closed = True
@@ -120,15 +124,14 @@ async def test_redis_close():
     assert store._client is None
 
 
-def test_redis_client_requires_package():
-    try:
-        import redis  # noqa: F401
-    except ImportError:
-        store = RedisCheckpointStore()
-        with pytest.raises(ImportError):
-            _ = store.client
-        return
-    pytest.skip("redis installed")
+def test_redis_client_requires_package(monkeypatch):
+    """The hint must survive `redis` being installed — the failure mode is a
+    deployment that forgot the extra, not a machine that lacks it."""
+    monkeypatch.setitem(sys.modules, "redis", None)
+    monkeypatch.setitem(sys.modules, "redis.asyncio", None)
+    store = RedisCheckpointStore()
+    with pytest.raises(ImportError, match="morainet-ai\\[redis\\]"):
+        _ = store.client
 
 
 # ===========================================================================

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import time
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -188,15 +189,12 @@ async def test_heartbeat_close():
     assert store._client is None
 
 
-def test_heartbeat_client_requires_redis():
-    try:
-        import redis  # noqa: F401
-    except ImportError:
-        store = HeartbeatCheckpointStore()
-        with pytest.raises(ImportError):
-            _ = store.client
-        return
-    pytest.skip("redis installed")
+def test_heartbeat_client_requires_redis(monkeypatch):
+    monkeypatch.setitem(sys.modules, "redis", None)
+    monkeypatch.setitem(sys.modules, "redis.asyncio", None)
+    store = HeartbeatCheckpointStore()
+    with pytest.raises(ImportError, match="redis"):
+        _ = store.client
 
 
 # ---------------------------------------------------------------------------

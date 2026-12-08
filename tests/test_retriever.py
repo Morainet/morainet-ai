@@ -1,6 +1,8 @@
 """Tests for morainet.memory.retriever — hybrid retrieval and reranking."""
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from morainet.core.models import ChatResponse, Message, Usage
@@ -155,14 +157,12 @@ async def test_llm_reranker_invalid_score_falls_back():
 
 
 # --- CrossEncoderReranker import guard -----------------------------------------
-def test_cross_encoder_requires_sentence_transformers():
-    try:
-        import sentence_transformers  # noqa: F401
-    except ImportError:
-        with pytest.raises(ImportError):
-            CrossEncoderReranker()
-    else:
-        pytest.skip("sentence_transformers is installed")
+def test_cross_encoder_requires_sentence_transformers(monkeypatch):
+    """Simulate the missing package rather than depending on what is installed,
+    so the install hint is checked on every machine."""
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+    with pytest.raises(ImportError, match="sentence"):
+        CrossEncoderReranker()
 
 
 # --- RAGPipeline end-to-end (offline) ------------------------------------------

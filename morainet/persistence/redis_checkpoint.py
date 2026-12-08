@@ -48,7 +48,13 @@ class RedisCheckpointStore(CheckpointStore):
                     "redis package is required for RedisCheckpointStore. "
                     "Install with: pip install morainet-ai[redis]"
                 ) from None
-            self._client = aioredis.from_url(self._redis_url, decode_responses=True)
+            # protocol=2 on purpose: redis-py 5+ defaults to RESP3 and prints a
+            # deprecation warning on every command against a server that cannot
+            # answer HELLO (Redis 6 and older, most notably the Windows build).
+            # RESP2 is supported everywhere, so ask for it instead of falling back.
+            self._client = aioredis.from_url(
+                self._redis_url, decode_responses=True, protocol=2
+            )
         return self._client
 
     def _key(self, trace_id: str) -> str:
@@ -86,8 +92,16 @@ class RedisCheckpointStore(CheckpointStore):
 
         ``pattern`` (keyword-only) filters keys with a Redis glob, e.g.
         ``pattern="job_*"``. ``limit``/``offset`` page the result.
+
+        Listing walks the keyspace with ``SCAN`` rather than ``KEYS``: ``KEYS``
+        blocks the server for the duration of a full scan, which on a shared
+        instance stalls every other client. ``SCAN`` is still O(keyspace) overall
+        but incremental, and sorting the whole result set is what makes
+        pagination stable — filtering to ``limit`` first would page an arbitrary
+        subset.
         """
-        keys: list[str] = await self.client.keys(f"{self._key_prefix}{pattern}")
+        match = f"{self._key_prefix}{pattern}"
+        keys: list[str] = [key async for key in self.client.scan_iter(match=match, count=500)]
         prefix_len = len(self._key_prefix)
         ids = sorted(k[prefix_len:] for k in keys)
         return ids[offset:] if limit is None else ids[offset : offset + limit]

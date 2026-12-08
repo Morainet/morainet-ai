@@ -53,6 +53,14 @@ dev = [
     # suite instead of skipping it.
     "faiss-cpu>=1.8",
     "qdrant-client>=1.9",
+    # Redis store: `redis` for the client, `fakeredis` so its semantics are
+    # tested on every run instead of only under `pytest -m live`.
+    "redis>=5.0",
+    "fakeredis>=2.20",
+    # Redis store: `redis` for the client, `fakeredis` so its semantics are
+    # tested on every run instead of only under `pytest -m live`.
+    "redis>=5.0",
+    "fakeredis>=2.20",
     # Pinned: ruff 0.16+ enables new default lint rules that surface 345 historical
     # findings unrelated to current changes. Keep CI and local in lockstep.
     "ruff==0.15.17",
