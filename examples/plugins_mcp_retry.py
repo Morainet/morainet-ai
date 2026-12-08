@@ -73,7 +73,7 @@ class FlakyProvider(Provider):
     def __init__(self):
         self.attempts = 0
 
-    async def chat(self, messages, tools=None):
+    async def chat(self, messages, tools=None, response_format=None):
         self.attempts += 1
         if self.attempts < 3:
             raise RateLimitError("429 slow down")

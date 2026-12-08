@@ -23,6 +23,18 @@
 - **顶层补导出核心模型** —— `Context` / `Role` / `Step` / `StepStatus` / `ToolCall` 之前只能从 `morainet.core` 拿到，而 `AgentResult.steps` 返回的正是 `Step`，用户写类型注解时被迫下钻子包；现与 `Agent` / `Message` / `Usage` 一起从顶层导出。
 - **CLI `morainet trace export --from-store`** 真正可用 —— 原先是 `FIXME` 占位，现支持 `sqlite` / `file` / `redis` / `postgres` 四种存储，新增 `--limit`（`0` 表示全部），导出格式与 `trace merge` 兼容。
 
+### 修复
+
+- **示例与 `deployment/` 从「没人扫」到「进 CI」**：这些目录不在 lint / bandit / 测试范围内，于是最容易被读者照抄的代码成了唯一没人检查的代码。本次把它们纳入 `ruff`、`bandit`，并在 CI 加了一步「逐个跑一遍示例」（24 个示例共 36 秒）。清理后立刻暴露出 5 个真问题：
+  - `enterprise_code_assistant` / `enterprise_cross_dept_pipeline` / `enterprise_ops_agent` 都在 `async def main()` 里调用同步包装 `pipe.run()` / `agent.resume()` / `wf.run()`，运行时抛 `asyncio.run() cannot be called from a running event loop` —— 三个示例此前**根本跑不起来**。
+  - `enterprise_ops_agent` 读取 `ops.agent._steps`，该私有属性早已不存在（`AttributeError`）。
+  - `plugins_mcp_retry` 的自定义 provider 少写 `response_format` 参数，套上 `RetryProvider` 即崩。
+  - `examples/debug_panel_demo.py` 的 calculator 工具直接 `eval(expression)`，而参数来自模型 —— 这就是把 RCE 包装成工具；改为 `ast` 白名单求值（只允许数字常量与算术运算符）。
+  - `deployment/*` 默认绑定 `0.0.0.0` 暴露到局域网，改为默认 `127.0.0.1`，需要时用 `HOST` 环境变量打开。
+  - `examples/distributed_cluster.py` 的 `websockets.serve` 未持有 server 引用，可能被 GC 后静默停止服务。
+- **新增 `Workflow.arun()`**：`Workflow.run()` 内部走 `asyncio.run`，在协程里调用必然报错，而此前只有同步入口。现补齐异步入口，并让示例使用它。
+- **新增 `morainet/sync_bridge.run_sync()`**：`Agent.run` / `Agent.resume` / 各多智能体拓扑的 `.run()` / `Workflow.run` 全部改走它。误在事件循环内调用时，从「asyncio 的通用 RuntimeError + 一条『协程未 await』的警告」变成一句话：`Agent.run() was called from a running event loop; use 'await agent.arun(...)' instead`。该函数接收工厂而非协程，避免被拒绝时创建出无人 await 的对象。
+
 ### 安全
 
 - **队列载荷的反序列化收口**：分散式 DAG 通过 `cloudpickle` 把节点函数发给 worker，`pickle.loads` 直接还原等于「谁能写队列谁就能执行代码」。新增 `morainet/distributed/serialization.py`：

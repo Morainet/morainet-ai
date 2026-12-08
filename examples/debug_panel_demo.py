@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from pathlib import Path
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -64,7 +63,7 @@ def demo_panel_hook() -> None:
               f"→ {result.usage.total_tokens} tokens")
 
     summary = store.summary()
-    print(f"\n  Panel Store Summary:")
+    print("\n  Panel Store Summary:")
     print(f"    Runs: {summary['total_runs']}")
     print(f"    Tokens: {summary['total_tokens']}")
     print(f"    Tool Calls: {summary['total_tool_calls']}")
@@ -136,7 +135,7 @@ def demo_trace_operations() -> None:
     # Read back
     loaded = json.loads(path.read_text())
     print(f"\n  Reloaded trace: {loaded['root_trace_id'][:8]}")
-    print(f"  [PASS] Trace export & merge demo complete\n")
+    print("  [PASS] Trace export & merge demo complete\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -184,13 +183,13 @@ def demo_workflow_mermaid_export() -> None:
     print(f"  Interactive HTML: {html_path}")
 
     # Export as Mermaid code
-    print(f"\n  Mermaid Code:")
+    print("\n  Mermaid Code:")
     mermaid = wf.to_mermaid()
     for line in mermaid.split("\n"):
         print(f"    {line}")
 
     # Export as DOT
-    print(f"\n  DOT Code:")
+    print("\n  DOT Code:")
     dot = wf.to_dot()
     for line in dot.split("\n"):
         print(f"    {line}")
@@ -205,7 +204,7 @@ def demo_workflow_mermaid_export() -> None:
     print(f"    Nodes: {dag_json['node_count']}, Edges: {dag_json['edge_count']}, "
           f"Levels: {dag_json['level_count']}")
 
-    print(f"  [PASS] Workflow Mermaid export demo complete\n")
+    print("  [PASS] Workflow Mermaid export demo complete\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -228,7 +227,7 @@ def demo_token_visualization() -> None:
     models = ["gpt-4o", "gpt-4o-mini", "claude-3-5-sonnet"]
 
     for i, model in enumerate(models):
-        result = agent.run(f"Query {i + 1}: Explain {model}")
+        agent.run(f"Query {i + 1}: Explain {model}")
         tracker.record(
             model=model,
             input_tokens=100 + i * 50,
@@ -242,14 +241,14 @@ def demo_token_visualization() -> None:
     if stats.budget_remaining_usd is not None:
         print(f"  Budget remaining: ${stats.budget_remaining_usd:.6f}")
 
-    print(f"\n  Per-model breakdown:")
+    print("\n  Per-model breakdown:")
     for model_name, model_stats in stats.per_model.items():
         print(f"    {model_name}:")
         print(f"      Calls: {model_stats['calls']}")
         print(f"      Tokens: {model_stats['input_tokens'] + model_stats['output_tokens']}")
         print(f"      Cost: ${model_stats['cost_usd']:.6f}")
 
-    print(f"  [PASS] Token consumption tracking demo complete\n")
+    print("  [PASS] Token consumption tracking demo complete\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -276,8 +275,38 @@ def demo_tool_schema() -> None:
         return {"results": [], "query": query}
 
     def calculate(expression: str) -> float:
-        """Evaluate a mathematical expression."""
-        return eval(expression)
+        """Evaluate an arithmetic expression.
+
+        Parsed, not ``eval``'d: the argument arrives from a model, and handing
+        model output to ``eval`` is remote code execution with extra steps. Only
+        numeric constants and the operators below are accepted.
+        """
+        import ast
+        import operator
+
+        binary = {
+            ast.Add: operator.add,
+            ast.Sub: operator.sub,
+            ast.Mult: operator.mul,
+            ast.Div: operator.truediv,
+            ast.Pow: operator.pow,
+            ast.Mod: operator.mod,
+            ast.FloorDiv: operator.floordiv,
+        }
+        unary = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+        def _eval(node: ast.AST) -> float:
+            if isinstance(node, ast.Expression):
+                return _eval(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return float(node.value)
+            if isinstance(node, ast.BinOp) and type(node.op) in binary:
+                return binary[type(node.op)](_eval(node.left), _eval(node.right))
+            if isinstance(node, ast.UnaryOp) and type(node.op) in unary:
+                return unary[type(node.op)](_eval(node.operand))
+            raise ValueError(f"unsupported expression: {ast.dump(node)}")
+
+        return _eval(ast.parse(expression, mode="eval"))
 
     def get_weather(city: str, units: str = "metric") -> dict:
         """Get current weather for a city.
@@ -300,10 +329,10 @@ def demo_tool_schema() -> None:
             print(f"    {pname}: {pinfo['type']}{req_mark}")
             if pinfo.get("description"):
                 print(f"      {pinfo['description']}")
-        print(f"  Schema (JSON):")
+        print("  Schema (JSON):")
         print(f"    {json.dumps(schema['function']['parameters'], indent=4)}")
 
-    print(f"\n  [PASS] Tool schema debugging demo complete\n")
+    print("\n  [PASS] Tool schema debugging demo complete\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -347,8 +376,8 @@ def demo_memory_inspection() -> None:
     results = asyncio.run(
         store.search([0.15, 0.25, 0.35], top_k=2)
     )
-    print(f"  Vector store entries: 3 added")
-    print(f"  Search results (top-2):")
+    print("  Vector store entries: 3 added")
+    print("  Search results (top-2):")
     for i, r in enumerate(results):
         print(f"    [{i}] score={r.get('score', 0):.4f} — {r['text'][:50]}")
 
@@ -364,7 +393,7 @@ def demo_memory_inspection() -> None:
     store._items.clear()
     print(f"  After clear — entries: {len(store)}")
 
-    print(f"  [PASS] Memory inspection demo complete\n")
+    print("  [PASS] Memory inspection demo complete\n")
 
 
 # ─────────────────────────────────────────────────────────────────────────

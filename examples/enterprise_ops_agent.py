@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from morainet import Agent, Workflow, tool
-from morainet.core.models import ChatResponse, Message, Role, ToolCall, Usage
+from morainet.core.models import AgentResult, ChatResponse, Message, ToolCall, Usage
 from morainet.memory import ShortMemory
 from morainet.providers import MockProvider, OllamaProvider
 from morainet.providers.base import Provider
@@ -385,11 +385,10 @@ class OpsSystem:
         )
         return cls(agent=agent, memory=memory)
 
-    async def handle_alert(self, alert: Alert) -> str:
+    async def handle_alert(self, alert: Alert) -> AgentResult:
         """处理一条告警。"""
         print(f"\n[ALERT] 收到告警: {alert.format()}")
-        result = await self.agent.arun(alert.format())
-        return result.final_answer
+        return await self.agent.arun(alert.format())
 
     async def patrol(self) -> str:
         """资源巡检。"""
@@ -436,14 +435,14 @@ async def main() -> None:
         message="connection timeout on redis:6379, 5s exceeded",
     )
     result = await ops.handle_alert(alert)
-    print(f"处理结果：{result}")
-    print(f"步数：{len(ops.agent._steps)}")
+    print(f"处理结果：{result.final_answer}")
+    print(f"步数：{len(result.steps)}")
 
     # 场景 2：预案 Workflow
     print("\n--- 场景 2：预案 Runbook DAG ---")
     alert2 = Alert(id="ALT-002", service="app:8080", severity=AlertSeverity.CRITICAL, message="OOM killed")
     wf = build_runbook_workflow(alert2)
-    out = wf.run({})
+    out = await wf.arun({})
     print(f"预案执行报告：\n{out.get('report', {}).get('report', 'N/A')}")
     print(f"预案流程图：\n{wf.to_mermaid()}")
 

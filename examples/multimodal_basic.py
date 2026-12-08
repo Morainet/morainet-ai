@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from io import BytesIO
-from pathlib import Path
 
 from morainet import (
     Agent,
@@ -60,7 +58,7 @@ def demo_multimodal_messages():
             },
         ],
     )
-    print(f"\n  Method A (raw dicts):")
+    print("\n  Method A (raw dicts):")
     print(f"    role={msg_a.role}, text_content={msg_a.text_content!r}")
     print(f"    has_images={msg_a.has_images()}")
 
@@ -69,24 +67,24 @@ def demo_multimodal_messages():
         "What's in this chart?",
         "https://example.com/chart.png",
     )
-    print(f"\n  Method B (convenience):")
+    print("\n  Method B (convenience):")
     print(f"    role={msg_b.role}, text_content={msg_b.text_content!r}")
     print(f"    has_images={msg_b.has_images()}")
 
     # Method C: with_image_url
     msg_c = Message.with_image_url("Analyze this diagram.", "https://example.com/diagram.png")
-    print(f"\n  Method C (with_image_url):")
+    print("\n  Method C (with_image_url):")
     print(f"    role={msg_c.role}, text_content={msg_c.text_content!r}")
 
     # Method D: with_image_base64
     b64_data = _demo_image_b64()
     msg_d = Message.with_image_base64("Describe this image.", b64_data, "image/png")
-    print(f"\n  Method D (with_image_base64):")
+    print("\n  Method D (with_image_base64):")
     print(f"    role={msg_d.role}, has_images={msg_d.has_images()}")
 
     # Backward compatibility: plain string content still works
     msg_e = Message.user("Hello, how are you?")
-    print(f"\n  Plain text (backward compat):")
+    print("\n  Plain text (backward compat):")
     print(f"    role={msg_e.role}, content={msg_e.content!r}")
     print(f"    has_images={msg_e.has_images()}")
 
@@ -105,7 +103,7 @@ def demo_multimodal_messages():
             },
         ],
     )
-    print(f"\n  Multiple images:")
+    print("\n  Multiple images:")
     print(f"    text_content={msg_f.text_content!r}")
     print(f"    has_images={msg_f.has_images()}")
 
@@ -207,7 +205,7 @@ def demo_provider_adapters():
     # OpenAI format
     openai_msgs = default_adapter.to_openai(msgs)
     last_openai = openai_msgs[-1]
-    print(f"\n  OpenAI format:")
+    print("\n  OpenAI format:")
     print(f"    role={last_openai['role']}")
     if isinstance(last_openai.get("content"), list):
         print(f"    content blocks: {[b['type'] for b in last_openai['content']]}")
@@ -216,7 +214,7 @@ def demo_provider_adapters():
 
     # Anthropic format
     system, anthropic_msgs = default_adapter.to_anthropic(msgs)
-    print(f"\n  Anthropic format:")
+    print("\n  Anthropic format:")
     print(f"    system={system[:60] if system else None}")
     last_anthropic = anthropic_msgs[-1]
     if isinstance(last_anthropic.get("content"), list):
@@ -224,7 +222,7 @@ def demo_provider_adapters():
 
     # Gemini format
     gemini_system, gemini_contents = default_adapter.to_gemini(msgs)
-    print(f"\n  Gemini format:")
+    print("\n  Gemini format:")
     last_gemini = gemini_contents[-1]
     parts = last_gemini.get("parts", [])
     print(f"    parts: {[list(p.keys()) for p in parts]}")
@@ -232,7 +230,7 @@ def demo_provider_adapters():
     # Ollama format
     ollama_msgs = default_adapter.to_ollama(msgs)
     last_ollama = ollama_msgs[-1]
-    print(f"\n  Ollama format:")
+    print("\n  Ollama format:")
     print(f"    role={last_ollama['role']}")
     print(f"    content={last_ollama.get('content', '')[:80]}...")
     print(f"    images field: {'images' in last_ollama}")
@@ -266,15 +264,15 @@ def demo_content_api():
         ImageUrlPart(url="https://example.com/flow.png").to_dict(),
     ]
 
-    print(f"\n  Plain text extraction:")
+    print("\n  Plain text extraction:")
     text = content_to_str(content)
     print(f"    {text[:100]}...")
 
-    print(f"\n  Content checks:")
+    print("\n  Content checks:")
     print(f"    has_text={content_has_text(content)}")
     print(f"    has_images={content_has_images(content)}")
 
-    print(f"\n  Split into text + images:")
+    print("\n  Split into text + images:")
     texts, images = split_text_and_images(content)
     print(f"    text parts: {len(texts)}")
     print(f"    image parts: {len(images)}")
@@ -282,11 +280,11 @@ def demo_content_api():
         print(f"      - {t.text}")
 
     # Audio and File parts
-    print(f"\n  Audio part:")
+    print("\n  Audio part:")
     audio = AudioPart(data="base64...", format="mp3", transcript="Hello world")
     print(f"    str: {audio}")
 
-    print(f"\n  File part:")
+    print("\n  File part:")
     f = FilePart(file_name="report.pdf", data="base64...", mime_type="application/pdf")
     print(f"    str: {f}")
 

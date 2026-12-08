@@ -111,9 +111,12 @@ async def aiohttp_demo():
 
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", 8001)
+    # Bind loopback by default: a demo endpoint should not be reachable from the
+    # network unless the operator asks for it.
+    host = os.getenv("HOST", "127.0.0.1")
+    site = web.TCPSite(runner, host, 8001)
     await site.start()
-    logger.info("aiohttp service: http://0.0.0.0:8001")
+    logger.info(f"aiohttp service: http://{host}:8001")
     logger.info("  POST /agent/run  —  Agent call")
     logger.info("  GET  /health     —  Health check")
 

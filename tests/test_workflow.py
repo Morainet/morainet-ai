@@ -95,3 +95,23 @@ def test_to_dot():
     dot = wf.to_dot()
     assert dot.startswith("digraph workflow {")
     assert '"a" -> "b";' in dot
+
+
+def test_run_is_sync_and_works_outside_a_loop():
+    wf = Workflow()
+    wf.add_node("a", lambda ctx: ctx["x"] + 1)
+    wf.add_node("b", lambda ctx: ctx["a"] * 2)
+    wf.connect("a", "b")
+    assert wf.run({"x": 1}) == {"x": 1, "a": 2, "b": 4}
+
+
+async def test_arun_is_usable_inside_a_running_loop():
+    """`run()` drives the DAG through asyncio.run, which raises when a loop is
+    already running — the reason an async caller needs `arun()`."""
+    wf = Workflow()
+    wf.add_node("a", lambda ctx: ctx["x"] + 1)
+    wf.add_node("b", lambda ctx: ctx["a"] * 2)
+    wf.connect("a", "b")
+
+    assert await wf.arun({"x": 1}) == {"x": 1, "a": 2, "b": 4}
+

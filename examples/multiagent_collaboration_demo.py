@@ -119,7 +119,6 @@ def test_a2a_bus():
 
 def test_sandbox():
     """Test resource quotas and permission profiles."""
-    import time
     from morainet.multiagent.sandbox import (
         AgentSandbox,
         MemoryNamespace,
@@ -211,8 +210,8 @@ def test_factory():
     assert factory.list_blueprints() == ["coder", "reviewer", "tester"]
 
     # Spawn agents
-    coder = factory.spawn("coder", parent_id="orchestrator")
-    reviewer = factory.spawn("reviewer", parent_id="orchestrator")
+    factory.spawn("coder", parent_id="orchestrator")
+    factory.spawn("reviewer", parent_id="orchestrator")
     assert factory.active_count == 2
 
     spawned = factory.list_active()
@@ -412,7 +411,7 @@ def test_pipeline_and_router():
 
         result = await pipeline.arun("Build a login API")
         assert hasattr(result, 'final')
-        print(f"  PASSED: Pipeline")
+        print("  PASSED: Pipeline")
 
         # --- Router ---
         router = Router([
@@ -422,12 +421,12 @@ def test_pipeline_and_router():
 
         result = await router.arun("Implement user authentication")
         assert hasattr(result, 'route')
-        print(f"  PASSED: Router (routed to correct agent)")
+        print("  PASSED: Router (routed to correct agent)")
 
         # Route to unknown
         result = await router.arun("Some random question")
         assert hasattr(result, 'final')
-        print(f"  PASSED: Router (fallback)")
+        print("  PASSED: Router (fallback)")
 
     asyncio.get_event_loop().run_until_complete(_run())
 
@@ -593,6 +592,7 @@ def test_agent_pool():
 
         # Acquire
         agent = await pool.acquire()
+        assert agent is not None, "acquire() must return an agent"
         assert pool.stats["busy"] == 1
 
         # Release — find the busy agent's ID

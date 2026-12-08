@@ -152,7 +152,13 @@ class GroupChat:
         self.provider = provider
 
     def run(self, query: str) -> _StageResult:
-        return asyncio.run(self.arun(query))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.arun(query),
+            sync_name=f"{type(self).__name__}.run",
+            async_name="arun",
+        )
 
     async def arun(self, query: str) -> _StageResult:
         rounds: list[RoundRecord] = []
@@ -260,7 +266,13 @@ class Debate:
         self.rounds = max(1, rounds)
 
     def run(self, topic: str) -> _StageResult:
-        return asyncio.run(self.arun(topic))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.arun(topic),
+            sync_name=f"{type(self).__name__}.run",
+            async_name="arun",
+        )
 
     async def arun(self, topic: str) -> _StageResult:
         all_rounds: list[RoundRecord] = []
@@ -368,7 +380,13 @@ class Pipeline:
         self.stages = stages
 
     def run(self, query: str) -> _StageResult:
-        return asyncio.run(self.arun(query))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.arun(query),
+            sync_name=f"{type(self).__name__}.run",
+            async_name="arun",
+        )
 
     async def arun(self, query: str) -> _StageResult:
         outputs: dict[str, str] = {}
@@ -444,7 +462,13 @@ class Router:
         self.default = default
 
     def run(self, query: str) -> _RouteResult:
-        return asyncio.run(self.arun(query))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.arun(query),
+            sync_name=f"{type(self).__name__}.run",
+            async_name="arun",
+        )
 
     async def arun(self, query: str) -> _RouteResult:
         # Pick route
@@ -733,7 +757,13 @@ class DebateTeam:
 
     def run(self, topic: str) -> TeamResult:
         """Synchronous run (use when not in an event loop)."""
-        return asyncio.run(self.arun(topic))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.arun(topic),
+            sync_name=f"{type(self).__name__}.run",
+            async_name="arun",
+        )
 
     async def arun(self, topic: str) -> TeamResult:
         """Async run (use when already in an event loop)."""

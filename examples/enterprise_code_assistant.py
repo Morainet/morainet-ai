@@ -156,7 +156,7 @@ def run_lint(path: str | None = None) -> str:
     """
     targets = [str(WORKSPACE / path)] if path else [str(WORKSPACE)]
     proc = subprocess.run(
-        ["ruff", "check", "--quiet", *targets],
+        [sys.executable, "-m", "ruff", "check", "--quiet", *targets],
         capture_output=True, text=True,
     )
     return proc.stdout.strip() or "无 lint 问题 ✓"
@@ -382,7 +382,7 @@ async def main() -> None:
     # 模式 2：Workflow DAG 流水线（确定性流程）
     print("\n--- 模式 2：Workflow DAG 流水线 ---")
     wf = build_review_workflow()
-    out = wf.run({"workspace": str(WORKSPACE)})
+    out = await wf.arun({"workspace": str(WORKSPACE)})
     print(f"DAG 报告：\n{out.get('report', {}).get('report', 'N/A')}")
     print(f"流程图：\n{wf.to_mermaid()}")
 

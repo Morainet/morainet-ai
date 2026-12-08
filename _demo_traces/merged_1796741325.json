@@ -1,0 +1,49 @@
+{
+  "root_trace_id": "60eb8fbcf15944529f6e602e8e7bba45",
+  "query": "What is Python?",
+  "node_traces": {
+    "node-1": {
+      "trace_id": "16d25684d69243699ef04d12f35ccea4",
+      "query": "What is Python?",
+      "spans": [
+        {
+          "kind": "llm",
+          "name": "mock",
+          "detail": "stop",
+          "tokens": 2,
+          "elapsed_ms": 0.021500000002561137,
+          "node_id": "node-1",
+          "parent_span_id": ""
+        }
+      ],
+      "total_tokens": 2,
+      "total_ms": 0.08809999985714967,
+      "final_answer": "[mock] What is Python?",
+      "node_id": "node-1",
+      "workflow_id": ""
+    },
+    "node-2": {
+      "trace_id": "b945669ce79a4342a7011cee2cf696f9",
+      "query": "What is JavaScript?",
+      "spans": [
+        {
+          "kind": "llm",
+          "name": "mock",
+          "detail": "stop",
+          "tokens": 2,
+          "elapsed_ms": 0.024100000018734136,
+          "node_id": "node-2",
+          "parent_span_id": ""
+        }
+      ],
+      "total_tokens": 2,
+      "total_ms": 0.07249999998748535,
+      "final_answer": "[mock] What is JavaScript?",
+      "node_id": "node-2",
+      "workflow_id": ""
+    }
+  },
+  "total_tokens": 4,
+  "total_ms": 0.16059999984463502,
+  "final_answer": "[mock] What is Python?"
+}

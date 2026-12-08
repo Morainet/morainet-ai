@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any, Callable
 
@@ -71,7 +70,9 @@ class Agent:
     # --- public API --------------------------------------------------------
 
     def run(self, query: str) -> AgentResult:
-        return asyncio.run(self.arun(query))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(lambda: self.arun(query), sync_name="Agent.run", async_name="agent.arun")
 
     async def arun(self, query: str) -> AgentResult:
         ctx = await self._prepare_context(query)
@@ -105,7 +106,13 @@ class Agent:
         )
 
     def resume(self, checkpoint: Checkpoint) -> AgentResult:
-        return asyncio.run(self.aresume(checkpoint))
+        from morainet.sync_bridge import run_sync
+
+        return run_sync(
+            lambda: self.aresume(checkpoint),
+            sync_name="Agent.resume",
+            async_name="agent.aresume",
+        )
 
     async def aresume(self, checkpoint: Checkpoint) -> AgentResult:
         """Continue a previously checkpointed run from where it stopped."""

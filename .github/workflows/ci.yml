@@ -32,17 +32,31 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # deployment/ and examples/ are documentation: if they drift from the API
+      # nobody notices, so they are linted and scanned like the library.
       - name: Lint (ruff)
-        run: ruff check morainet tests
+        run: ruff check morainet tests deployment examples scripts
 
       - name: Type check (mypy)
         run: mypy morainet
 
       - name: Security scan (bandit)
-        run: bandit -r morainet -ll -q
+        run: bandit -r morainet deployment examples scripts -ll -q
 
       - name: Test (pytest + coverage gate)
         run: pytest --cov=morainet --cov-report=term-missing
+
+      # Examples are the first thing a reader runs; a stale attribute or a
+      # forgotten await there is worse than a failing test.
+      - name: Examples smoke (API drift)
+        # API drift is not version-specific; one interpreter is enough.
+        if: matrix.python-version == '3.12'
+        run: |
+          for f in examples/*.py; do
+            echo "::group::$f"
+            python "$f"
+            echo "::endgroup::"
+          done
 
       - name: Eval harness (framework contracts)
         run: morainet eval run --repeat 3 --out evals/reports --history evals/history.jsonl

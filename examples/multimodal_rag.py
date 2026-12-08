@@ -13,7 +13,6 @@ OpenAIProvider(model="gpt-4o") + OpenAIEmbedder().
 from __future__ import annotations
 
 import asyncio
-import base64
 import tempfile
 from pathlib import Path
 
@@ -140,7 +139,7 @@ def demo_multimodal_documents():
     print(f"  Text: {doc.text[:80]}...")
     print(f"  Images: {len(doc.images)}")
     print(f"  Image caption: {doc.images[0]['caption'][:60]}...")
-    print(f"\n  Text for indexing (includes captions):")
+    print("\n  Text for indexing (includes captions):")
     print(f"    {doc.text_for_indexing[:120]}...")
 
 
@@ -197,7 +196,7 @@ async def demo_multimodal_rag():
     print(f"  Indexed {count} chunks")
 
     # Query
-    print(f"\n  Query: 'What is the database layer?'")
+    print("\n  Query: 'What is the database layer?'")
     results = await rag.query("What is the database layer?", top_k=3)
     for i, r in enumerate(results):
         print(f"\n  Result {i+1}:")
@@ -206,7 +205,7 @@ async def demo_multimodal_rag():
         print(f"    Images: {len(r.get('images', []))}")
 
     # Query about images
-    print(f"\n  Query: 'Show me the architecture diagram'")
+    print("\n  Query: 'Show me the architecture diagram'")
     results = await rag.query("Show me the architecture diagram", top_k=3)
     for i, r in enumerate(results):
         print(f"\n  Result {i+1}:")
@@ -248,7 +247,7 @@ async def demo_vision_reasoning():
         max_images=2,
     )
 
-    print(f"\n  Query: 'Explain the system architecture'")
+    print("\n  Query: 'Explain the system architecture'")
     result = await chain.reason("Explain the system architecture")
 
     print(f"\n  Answer: {result['answer'][:200]}...")

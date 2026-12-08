@@ -67,6 +67,17 @@ class Workflow:
 
         return run_workflow(self, inputs or {})
 
+    async def arun(self, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Async counterpart of :meth:`run`.
+
+        ``run`` drives the DAG through ``asyncio.run``, so calling it from inside a
+        running loop raises "asyncio.run() cannot be called from a running event
+        loop". Async callers use this instead.
+        """
+        from morainet.workflow.executor import arun_workflow
+
+        return await arun_workflow(self, inputs or {})
+
     # --- visualization -----------------------------------------------------
 
     def _edges(self) -> list[tuple[str, str]]:

@@ -16,8 +16,8 @@ import asyncio
 import time
 
 from morainet.core.agent import Agent
-from morainet.core.models import Message, Role
-from morainet.memory.facts import FactStatus, FactStore
+from morainet.core.models import Message
+from morainet.memory.facts import FactStore
 from morainet.memory.hierarchical import HierarchicalMemory
 from morainet.memory.preferences import (
     GoalStatus,
@@ -25,7 +25,7 @@ from morainet.memory.preferences import (
     TaskGoalStore,
     UserPreferencesStore,
 )
-from morainet.memory.temporal import EntryKind, TemporalMemory
+from morainet.memory.temporal import TemporalMemory
 from morainet.providers.mock import MockProvider
 
 
@@ -59,7 +59,7 @@ def demo_fact_store():
     print(f"  重复相同值 → confidence: {f1b.confidence:.2f}")
 
     # Conflict detection
-    f1c = store.upsert("user_name", "Bob", evidence="user: actually, call me Bob")
+    store.upsert("user_name", "Bob", evidence="user: actually, call me Bob")
     old_versions = store.get_all("user_name")
     statuses = [(f.value, f.status.value) for f in old_versions]
     print(f"  冲突检测 'user_name': {statuses}")
@@ -165,7 +165,7 @@ def demo_task_goals():
     g1 = store.create("实现用户认证模块", Priority.HIGH)
     g2 = store.create("优化数据库查询性能", Priority.MEDIUM)
     store.create("编写 API 文档", Priority.LOW)
-    g4 = store.create("添加 OAuth2 支持", Priority.HIGH, parent_goal_id=g1.goal_id)
+    store.create("添加 OAuth2 支持", Priority.HIGH, parent_goal_id=g1.goal_id)
 
     print(f"  创建了 {len(store)} 个目标")
 
@@ -393,7 +393,7 @@ async def demo_hierarchical_with_llm():
 
     # Episode summaries
     if mem._episodes:
-        print(f"\n  摘要内容:")
+        print("\n  摘要内容:")
         for i, ep in enumerate(mem._episodes):
             preview = ep[:150] + "..." if len(ep) > 150 else ep
             print(f"    摘要 {i+1}: {preview}")
@@ -402,7 +402,7 @@ async def demo_hierarchical_with_llm():
     all_facts = [(f.topic, f.value, f.status.value, f.confidence)
                  for f in mem.fact_store._facts.values()]
     if all_facts:
-        print(f"\n  所有事实:")
+        print("\n  所有事实:")
         for topic, value, status, conf in all_facts:
             print(f"    {topic}: {value} (status={status}, confidence={conf:.2f})")
 

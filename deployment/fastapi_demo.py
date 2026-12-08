@@ -334,7 +334,7 @@ if __name__ == "__main__":
 
     uvicorn.run(
         "deployment.fastapi_demo:app" if __file__.endswith("fastapi_demo.py") else app,
-        host="0.0.0.0",
+        host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
         log_level=ServiceConfig.log_level.lower(),
     )

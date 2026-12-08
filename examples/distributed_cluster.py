@@ -18,8 +18,9 @@ Usage (offline mock — no Redis needed)::
 from __future__ import annotations
 
 import asyncio
-import time
 import uuid
+from typing import Any
+
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +78,7 @@ def demo_load_balancer() -> None:
 
     from morainet.distributed import (
         Endpoint, ProviderShard, ModelRouter,
-        WeightedRoundRobinBalancer, Tier, RoundRobinBalancer,
+        WeightedRoundRobinBalancer, Tier,
     )
 
     # Build provider shards
@@ -201,7 +202,7 @@ def demo_distributed_trace() -> None:
     print("=" * 60)
 
     from morainet.observability.trace import (
-        RunTrace, Span, DistributedRunTrace, TraceCollector,
+        RunTrace, Span, DistributedRunTrace,
     )
 
     # Simulate traces from 3 nodes
@@ -295,7 +296,6 @@ async def demo_node_executor() -> None:
     backend = _FakeBackend()
 
     # Use a stdlib importable function as demo
-    import math
     envelope = TaskEnvelope(
         task_id=uuid.uuid4().hex,
         node_name="compute",
@@ -310,6 +310,7 @@ async def demo_node_executor() -> None:
         queue="test-queue",
     )
     executor = DistributedNodeExecutor(backend, "test-queue", worker_id="worker-demo")
+    assert executor.worker_id == "worker-demo"
     await backend.enqueue(task)
 
     # Demonstrate the restore API with a wrapper
@@ -331,14 +332,11 @@ async def demo_node_executor() -> None:
 # 6. HeartbeatCheckpointStore — distributed breakpoint
 # ---------------------------------------------------------------------------
 
-def demo_checkpoint() -> None:
+async def demo_checkpoint() -> None:
     print("=" * 60)
     print("Demo 6: Distributed Checkpoint API")
     print("=" * 60)
 
-    from morainet.distributed import (
-        HeartbeatCheckpointStore, DistributeCheckpointHook,
-    )
     from morainet.persistence.checkpoint import Checkpoint
     from morainet.core.models import Message, Role, Usage
 
@@ -362,7 +360,7 @@ def demo_checkpoint() -> None:
         cursor=5,
         usage=Usage(prompt_tokens=50, completion_tokens=30, total_tokens=80),
     )
-    print(f"\n  Checkpoint model demo:")
+    print("\n  Checkpoint model demo:")
     print(f"    trace_id: {ckpt.trace_id}")
     print(f"    messages: {len(ckpt.messages)}")
     print(f"    cursor: {ckpt.cursor}")
@@ -380,6 +378,9 @@ def demo_checkpoint() -> None:
     from morainet.persistence.checkpoint import InMemoryCheckpointStore
 
     cluster_store = ClusterCheckpointStore(InMemoryCheckpointStore(), replicas=2)
+    # Exercise the API instead of only listing it in the output.
+    await cluster_store.assign_owner("trace-demo", "node-1")
+    assert await cluster_store.get_owner("trace-demo") == "node-1"
     print("\n  ClusterCheckpointStore:")
     print("    - assign_owner(trace_id, node_id)")
     print("    - get_owner(trace_id) → node_id")
@@ -436,7 +437,7 @@ async def main() -> None:
     demo_hybrid_router()
     demo_distributed_trace()
     await demo_node_executor()
-    demo_checkpoint()
+    await demo_checkpoint()
     demo_session_shard()
 
     print("=" * 60)

@@ -29,4 +29,10 @@ async def arun_workflow(workflow: "Workflow", inputs: dict[str, Any]) -> dict[st
 
 
 def run_workflow(workflow: "Workflow", inputs: dict[str, Any]) -> dict[str, Any]:
-    return asyncio.run(arun_workflow(workflow, inputs))
+    from morainet.sync_bridge import run_sync
+
+    return run_sync(
+        lambda: arun_workflow(workflow, inputs),
+        sync_name="Workflow.run",
+        async_name="workflow.arun",
+    )

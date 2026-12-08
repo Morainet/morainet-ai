@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import Any
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +142,8 @@ async def demo_distributed_parallel() -> None:
         poll_interval=0.1,
     )
 
+    assert scheduler.workflow_id == "demo-001"
+
     # Since we're using in-memory backend (no real workers), we inject a
     # fallback: the scheduler's _wait_for_task will timeout unless we
     # pre-populate results. Let's use the built-in serial fallback path.
@@ -182,7 +185,6 @@ async def demo_distributed_progress() -> None:
     from morainet.distributed import DistributedProgressScheduler
 
     backend = _InMemoryTaskBackend()
-    wf = build_workflow()
 
     progress_events: list[dict] = []
 

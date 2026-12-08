@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from morainet import (
@@ -33,7 +32,7 @@ from morainet import (
     tool,
 )
 from morainet.core.models import ChatResponse, Message, ToolCall, Usage
-from morainet.memory import LongMemory, InMemoryVectorStore, ShortMemory
+from morainet.memory import ShortMemory
 from morainet.persistence import InMemoryCheckpointStore
 from morainet.providers import MockProvider, OllamaProvider
 from morainet.providers.base import Provider
@@ -328,8 +327,8 @@ async def main() -> None:
     print("场景 1：五阶段交付流水线（Pipeline）")
     print("=" * 60)
     pipe = build_delivery_pipeline()
-    out = pipe.run("构建智能推荐系统 Phoenix 项目")
-    print(f"\n阶段输出：")
+    out = await pipe.arun("构建智能推荐系统 Phoenix 项目")
+    print("\n阶段输出：")
     for stage_name, output in out.outputs.items():
         print(f"  [{stage_name}]\n    {output[:80]}...")
     print(f"\n最终上线方案：\n  {out.final[:120]}...")
@@ -339,7 +338,7 @@ async def main() -> None:
     print("场景 2：需求优先级讨论（GroupChat）")
     print("=" * 60)
     chat = build_requirement_discussion()
-    chat_out = chat.run("Phoenix 项目第一个 Sprint 做什么功能？")
+    chat_out = await chat.arun("Phoenix 项目第一个 Sprint 做什么功能？")
     print(f"讨论轮次：{len(chat_out.rounds)}")
     for r in chat_out.rounds:
         print(f"  [{r['speaker']}] {r['content'][:80]}...")
@@ -349,7 +348,7 @@ async def main() -> None:
     print("场景 3：架构选型辩论（Debate）")
     print("=" * 60)
     debate = build_architecture_debate()
-    debate_out = debate.run("推荐系统选微服务还是单体架构？")
+    debate_out = await debate.arun("推荐系统选微服务还是单体架构？")
     for r in debate_out.rounds:
         print(f"  [{r['speaker']}] (第{r.get('round', '?')}轮) {r['content'][:100]}...")
     print(f"\n架构仲裁：\n  {debate_out.final[:150]}...")
@@ -359,9 +358,9 @@ async def main() -> None:
     print("场景 4：项目启动 DAG Workflow")
     print("=" * 60)
     wf = build_project_kickoff_workflow()
-    wf_out = wf.run({})
+    wf_out = await wf.arun({})
     print(f"最终状态：{wf_out.get('summary', '')}")
-    print(f"任务列表：")
+    print("任务列表：")
     for t in TASKS:
         print(f"  {t['id']} [{t['priority']}] {t['title']} → {t['assignee']}")
     print(f"\n流程图：\n{wf.to_mermaid()}")
@@ -386,7 +385,7 @@ async def main() -> None:
 
     # 模拟断点恢复
     if cp:
-        resume_result = await agent.resume(cp)
+        resume_result = await agent.aresume(cp)
         print(f"恢复执行完成：{resume_result.final_answer[:80]}...")
 
     print("\n" + "=" * 60)
