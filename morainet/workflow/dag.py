@@ -88,14 +88,17 @@ class Workflow:
         ]
 
     def to_mermaid(self) -> str:
+        from morainet.workflow.mermaid import MermaidNames
+
+        names = MermaidNames(list(self._nodes))
         lines = ["flowchart TD"]
         edges = self._edges()
         for src, dst in edges:
-            lines.append(f"    {src} --> {dst}")
+            lines.append(f"    {names.ref(src)} --> {names.ref(dst)}")
         connected = {n for edge in edges for n in edge}
         for name in self._nodes:
             if name not in connected:
-                lines.append(f"    {name}")
+                lines.append(f"    {names.ref(name)}")
         return "\n".join(lines)
 
     def to_dot(self) -> str:

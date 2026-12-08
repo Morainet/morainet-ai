@@ -25,6 +25,17 @@
 
 ### 修复
 
+- **Mermaid 导出（76% → 98%）**，五处修正：
+  - **执行状态着色从未生效**：`_trace_to_status_map` 按 `Span.name`（工具描述）归因，而正确字段是 `Span.node_id`；同时把所有 tool span 一律记成 `success`，忽略 `detail` 里记录的真实状态。现在按 `node_id` 归因、按状态着色、同一节点多个 span 取最差状态。
+  - **缺 `mmdc` 时抛 `FileNotFoundError` 回溯**，而不是「装 mermaid-cli」的提示；`CalledProcessError` 也把 stderr 吞了。现在统一转成带安装提示 / stderr 尾部的 `MorainetError`，且无论成功失败都清理 `.mmd` 临时文件。
+  - **输出目录不存在则直接失败**：三个导出器都补 `mkdir(parents=True)`。
+  - **节点名带空格 / 点 / 连字符会生成非法 Mermaid**（`fetch data --> next` 解析直接报错）。新增 `morainet/workflow/mermaid.py` 负责 id 映射：安全名保持原样，不安全名生成 `id["原始名字"]`，并处理名字归一化后撞 id 的情况。`Workflow.to_mermaid()` 与交互式 HTML 共用同一套规则。
+  - **导出 HTML 可被注入**：`title` 未转义直接进 `<title>`/`<h2>`；mermaid 源码未转义；内嵌 JSON 未处理 `</script`。现在分别做 HTML 转义与 `</` 转义。（原先对 mermaid 做的「反斜杠加倍」是在错误的层级转义，只会破坏含反斜杠的标签。）
+  - 主题改为白名单校验，非法主题在写文件之前就报错。
+- 更新两个旧测试：它们断言的是**错误行为**（按 `span.name` 归因），因此一直「通过」—— 测试与 bug 意见一致，bug 就活了下来。
+
+### 修复
+
 - **`RedisCheckpointStore` 真正跑过一遍**（此前只用「随实现而写」的假对象测过）：
   - `list_trace_ids` 用 `KEYS` 遍历键空间 —— 它会**阻塞整个 Redis 实例**，共享实例上会让其他客户端停顿。改用 `SCAN` 增量遍历；分页仍对全量 id 排序后切片（先按 `limit` 截断再排序会导致翻页错乱）。
   - 显式请求 `protocol=2`：redis-py 5+ 默认 RESP3，对不支持 `HELLO` 的服务端（Redis 6 及更早，典型是 Windows 构建）**每条命令都打印一条弃用警告**。RESP2 到处都支持，直接指定而不是回退。

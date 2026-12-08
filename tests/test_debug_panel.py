@@ -262,21 +262,32 @@ class TestMermaidExport:
         assert "class b pending" in mermaid
 
     def test_build_enhanced_mermaid_with_trace(self) -> None:
-        trace = SimpleNamespace(spans=[SimpleNamespace(kind="tool", name="b")])
+        # Attribution is Span.node_id: `name` is the tool description, so keying
+        # on it silently coloured nothing.
+        trace = SimpleNamespace(
+            spans=[SimpleNamespace(kind="tool", name="lookup", node_id="b", detail="success")]
+        )
         mermaid = _build_enhanced_mermaid(_wf(), trace)
         assert "class b success" in mermaid
 
     def test_trace_to_status_map_dict_and_model(self) -> None:
-        as_dict = _trace_to_status_map({"spans": [{"kind": "tool", "name": "x"}]})
-        assert as_dict == {"x": "success"}
+        as_dict = _trace_to_status_map(
+            {"spans": [{"kind": "tool", "node_id": "x", "detail": "failed"}]}
+        )
+        assert as_dict == {"x": "failed"}
 
         as_model = _trace_to_status_map(
             SimpleNamespace(spans=[
-                SimpleNamespace(kind="tool", name="tool-step"),
-                SimpleNamespace(kind="llm", name="llm-step"),  # skipped
+                SimpleNamespace(kind="tool", name="lookup", node_id="n1", detail="success"),
+                SimpleNamespace(kind="llm", name="gpt", node_id="n1", detail="stop"),  # skipped
             ])
         )
-        assert as_model == {"tool-step": "success"}
+        assert as_model == {"n1": "success"}
+
+        # A tool span with no node attribution belongs to no workflow node.
+        assert _trace_to_status_map(
+            SimpleNamespace(spans=[SimpleNamespace(kind="tool", name="x", node_id="")])
+        ) == {}
 
         assert _trace_to_status_map(None) == {}
         assert _trace_to_status_map(SimpleNamespace()) == {}

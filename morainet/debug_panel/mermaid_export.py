@@ -18,6 +18,47 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+from html import escape as _escape_html
+
+from morainet.exceptions import MorainetError
+from morainet.workflow.mermaid import MermaidNames
+
+#: Themes Mermaid's CLI accepts; anything else is a CLI error with a confusing
+#: message, and the value also lands inside the generated HTML's JS.
+_THEMES = frozenset({"default", "neutral", "dark", "forest", "base"})
+
+
+def _check_theme(theme: str) -> str:
+    if theme not in _THEMES:
+        raise MorainetError(
+            f"unknown mermaid theme {theme!r}; choose one of {sorted(_THEMES)}"
+        )
+    return theme
+
+
+def _run_mmdc(args: list[str], output_path: Path) -> None:
+    """Run ``mmdc``, turning its failure modes into one actionable error.
+
+    A missing binary raises ``FileNotFoundError``, not ``CalledProcessError`` —
+    so the "just let subprocess fail" version produced a traceback for the most
+    likely cause (mermaid-cli not installed).
+    """
+    import subprocess
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(["mmdc", *args], check=True, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise MorainetError(
+            "mermaid-cli (mmdc) is not installed; "
+            "run `npm install -g @mermaid-js/mermaid-cli` to export SVG/PNG"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        raise MorainetError(
+            f"mmdc failed with exit code {exc.returncode}: {detail[-500:] or 'no output'}"
+        ) from exc
+
 
 def export_mermaid_html(
     workflow: Any,
@@ -46,7 +87,9 @@ def export_mermaid_html(
     Path
         The output file path.
     """
+    _check_theme(theme)
     output_path = Path(output_path).with_suffix(".html")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     mermaid_code = _build_enhanced_mermaid(workflow, trace)
     dag_json = _workflow_to_json(workflow)
@@ -74,29 +117,22 @@ def export_mermaid_svg(
     .. note::
         This requires the ``mermaid-cli`` npm package: ``npm install -g @mermaid-js/mermaid-cli``
     """
+    _check_theme(theme)
     output_path = Path(output_path).with_suffix(".svg")
-    mermaid_code = workflow.to_mermaid()
 
-    import subprocess
     import tempfile
 
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".mmd", delete=False, encoding="utf-8"
     ) as f:
-        f.write(mermaid_code)
+        f.write(workflow.to_mermaid())
         mmd_path = f.name
 
     try:
-        subprocess.run(
-            [
-                "mmdc",
-                "-i", mmd_path,
-                "-o", str(output_path),
-                "-t", theme,
-                "--backgroundColor", "transparent",
-            ],
-            check=True,
-            capture_output=True,
+        _run_mmdc(
+            ["-i", mmd_path, "-o", str(output_path), "-t", theme,
+             "--backgroundColor", "transparent"],
+            output_path,
         )
     finally:
         Path(mmd_path).unlink(missing_ok=True)
@@ -111,9 +147,9 @@ def export_mermaid_png(
     scale: int = 2,
 ) -> Path:
     """Export workflow as a PNG file via Mermaid CLI."""
+    _check_theme(theme)
     output_path = Path(output_path).with_suffix(".png")
 
-    import subprocess
     import tempfile
 
     with tempfile.NamedTemporaryFile(
@@ -123,17 +159,10 @@ def export_mermaid_png(
         mmd_path = f.name
 
     try:
-        subprocess.run(
-            [
-                "mmdc",
-                "-i", mmd_path,
-                "-o", str(output_path),
-                "-t", theme,
-                "-s", str(scale),
-                "--backgroundColor", "white",
-            ],
-            check=True,
-            capture_output=True,
+        _run_mmdc(
+            ["-i", mmd_path, "-o", str(output_path), "-t", theme,
+             "-s", str(scale), "--backgroundColor", "white"],
+            output_path,
         )
     finally:
         Path(mmd_path).unlink(missing_ok=True)
@@ -176,28 +205,31 @@ def _build_enhanced_mermaid(workflow: Any, trace: Any | None = None) -> str:
     lines.append("    classDef failed fill:#3a1a1a,stroke:#f85149,color:#f85149")
     lines.append("    classDef root fill:#1c2833,stroke:#58a6ff,color:#58a6ff")
 
+    names = MermaidNames(list(nodes))
+
     # Edges with labels
     for src, dst in edges:
-        lines.append(f"    {src} -->|depends| {dst}")
+        lines.append(f"    {names.ref(src)} -->|depends| {names.ref(dst)}")
 
     # Standalone nodes
     connected = {n for edge in edges for n in edge}
     for name in nodes:
         if name not in connected:
-            lines.append(f"    {name}")
+            lines.append(f"    {names.ref(name)}")
 
     # Node status styling
     root_nodes = {name for name, node in nodes.items() if not node.deps}
     for name, node in nodes.items():
         status = status_map.get(name, "pending")
         if name in root_nodes:
-            lines.append(f"    class {name} root")
+            lines.append(f"    class {names.id(name)} root")
         else:
-            lines.append(f"    class {name} {status}")
+            lines.append(f"    class {names.id(name)} {status}")
 
     # Click interactions (when exported as HTML)
     for name in nodes:
-        lines.append(f"    click {name} callback \"Node: {name}\"")
+        label = name.replace('"', "#quot;")
+        lines.append(f'    click {names.id(name)} callback "Node: {label}"')
 
     return "\n".join(lines)
 
@@ -229,8 +261,18 @@ def _workflow_to_json(workflow: Any) -> dict[str, Any]:
     }
 
 
+#: A node's colour is the worst thing that happened to it.
+_SEVERITY = {"failed": 3, "running": 2, "success": 1, "pending": 0}
+
+
 def _trace_to_status_map(trace: Any) -> dict[str, str]:
-    """Extract node execution status from a trace."""
+    """Map workflow node name -> status for colouring the diagram.
+
+    Attribution comes from ``Span.node_id``: a tool span's ``name`` is the *tool*
+    description, so keying on it never matched a node and the colouring silently
+    did nothing. Status comes from ``detail`` (the recorded step status) rather
+    than assuming a tool span means success.
+    """
     status_map: dict[str, str] = {}
 
     if hasattr(trace, "spans"):
@@ -241,19 +283,21 @@ def _trace_to_status_map(trace: Any) -> dict[str, str]:
         return status_map
 
     for span in spans:
-        if hasattr(span, "kind") and hasattr(span, "name"):
-            kind, name = span.kind, span.name
-        elif isinstance(span, dict):
+        if isinstance(span, dict):
             kind = span.get("kind", "")
-            name = span.get("name", "")
+            node = span.get("node_id", "")
+            detail = span.get("detail", "")
         else:
+            kind = getattr(span, "kind", "")
+            node = getattr(span, "node_id", "")
+            detail = getattr(span, "detail", "")
+        if kind != "tool" or not node:
             continue
 
-        if kind == "tool":
-            status_map[name] = "success"
-        elif kind == "llm":
-            # LLM spans are not per-node; skip
-            pass
+        status = detail if detail in _SEVERITY else "success"
+        current = status_map.get(node, "pending")
+        if _SEVERITY[status] > _SEVERITY[current]:
+            status_map[node] = status
 
     return status_map
 
@@ -270,9 +314,14 @@ def _render_interactive_html(
     title: str,
     theme: str,
 ) -> str:
-    escaped_mermaid = mermaid_code.replace("\\", "\\\\").replace("`", "\\`")
-    dag_json_str = json.dumps(dag_json, indent=2)
-    status_json = json.dumps(trace_status, indent=2)
+    # The mermaid source sits in a text context, so HTML-escape it: a node name
+    # containing markup would otherwise become markup in the exported page.
+    # (Doubling backslashes here, as before, only corrupted labels that use one.)
+    escaped_mermaid = _escape_html(mermaid_code, quote=False)
+    # "</script>" inside a node name would end the script block early.
+    dag_json_str = json.dumps(dag_json, indent=2).replace("</", "<\\/")
+    status_json = json.dumps(trace_status, indent=2).replace("</", "<\\/")
+    safe_title = _escape_html(title)
 
     return textwrap.dedent(f"""\
     <!DOCTYPE html>
@@ -280,7 +329,7 @@ def _render_interactive_html(
     <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
+    <title>{safe_title}</title>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <style>
         :root {{
@@ -382,7 +431,7 @@ def _render_interactive_html(
     </head>
     <body>
     <div id="sidebar">
-        <h2>{title}</h2>
+        <h2>{safe_title}</h2>
         <div id="stats"></div>
         <h3>Nodes</h3>
         <div id="node-list"></div>
