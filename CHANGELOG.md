@@ -25,6 +25,14 @@
 
 ### 修复
 
+- **`scripts/` 运维脚本补测试与加固**（此前只有 lint，逻辑无断言）：
+  - `overnight_eval.sh`：小时数原先直接插进 awk 程序 —— `1; system(...)` 是可执行的，`abc` 会静默变成 0 分钟的「成功」运行。现在先校验 `^[0-9]+([.][0-9]+)?$`，再用 `awk -v` 传值，0 分钟直接报错退出（退出码 2，且在任何副作用之前）。
+  - `sync_wiki.sh`：`cp "$SRC"/*.md` 在没有页面时会把通配符原样传给 `cp`，报一个看不懂的错；现在先检查再复制。`git push` 改为 `-u origin HEAD`，克隆空 wiki 时没有追踪分支也推得上去。**修掉一个会骗人的行为**：`trap 'rm -rf "$TMP"'` 的清理失败会覆盖退出码 —— 同步成功、删除失败时调用方看到的是失败。
+  - `soak_probe.py`：把增长率计算从打印里抽成 `growth()`，并明确「从第二次采样开始算」（第一次是预热，从它算会把启动成本报成泄漏）。
+- 新增 `tests/test_scripts.py`（21 个用例）。shell 脚本是真跑的：`sync_wiki.sh` 对着本地裸仓库验证「页面落地 / 二次运行无变更 / 缺目录 / 无页面」；`overnight_eval.sh` 用一个假解释器记录 argv，验证小时→分钟换算、provider 透传与非法入参。
+
+### 修复
+
 - **示例与 `deployment/` 从「没人扫」到「进 CI」**：这些目录不在 lint / bandit / 测试范围内，于是最容易被读者照抄的代码成了唯一没人检查的代码。本次把它们纳入 `ruff`、`bandit`，并在 CI 加了一步「逐个跑一遍示例」（24 个示例共 36 秒）。清理后立刻暴露出 5 个真问题：
   - `enterprise_code_assistant` / `enterprise_cross_dept_pipeline` / `enterprise_ops_agent` 都在 `async def main()` 里调用同步包装 `pipe.run()` / `agent.resume()` / `wf.run()`，运行时抛 `asyncio.run() cannot be called from a running event loop` —— 三个示例此前**根本跑不起来**。
   - `enterprise_ops_agent` 读取 `ops.agent._steps`，该私有属性早已不存在（`AttributeError`）。

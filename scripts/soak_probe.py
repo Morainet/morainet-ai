@@ -30,6 +30,23 @@ def _rss_kb() -> int | None:
     return int(psutil.Process(os.getpid()).memory_info().rss // 1024)
 
 
+def growth(marks: list[tuple[int, int | None, int]]) -> tuple[int, int | None]:
+    """Object and RSS growth, measured from the second cycle to the last.
+
+    The first cycle is skipped on purpose: it pays for imports, caches and lazy
+    singletons, so measuring from it reports startup cost as a leak. ``RSS`` is
+    ``None`` when psutil is unavailable or a sample is missing.
+    """
+    if not marks:
+        raise ValueError("growth() needs at least one sample")
+    baseline = marks[min(1, len(marks) - 1)]
+    last = marks[-1]
+    rss = None
+    if baseline[1] is not None and last[1] is not None:
+        rss = last[1] - baseline[1]
+    return last[2] - baseline[2], rss
+
+
 async def probe(repeat: int, cycles: int, task_id: str | None) -> None:
     tasks = [get_task(task_id)] if task_id else core_suite()
     runner = EvalRunner(tasks, quiet=True)
@@ -47,11 +64,11 @@ async def probe(repeat: int, cycles: int, task_id: str | None) -> None:
         print(f"{cycle * per_cycle:10d} {rss if rss is not None else '-':>10} "
               f"{len(gc.get_objects()):10d}  {rate:.1%}")
 
-    warmup, last = marks[min(1, len(marks) - 1)], marks[-1]
+    objects, rss_growth = growth(marks)
     print()
-    print(f"object growth: {last[2] - warmup[2]:+d}")
-    if warmup[1] is not None and last[1] is not None:
-        print(f"RSS growth:    {last[1] - warmup[1]:+d} KB")
+    print(f"object growth: {objects:+d}")
+    if rss_growth is not None:
+        print(f"RSS growth:    {rss_growth:+d} KB")
 
 
 def main() -> None:
