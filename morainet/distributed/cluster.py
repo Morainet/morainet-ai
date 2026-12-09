@@ -38,9 +38,12 @@ import json
 import time
 import uuid
 from bisect import bisect_left
+from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Coroutine
+
+from morainet.observability.tracing import logger
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +341,7 @@ def register_cluster_event(event: str, handler: ClusterEventCallback) -> None:
 CHANNEL_MEMBERSHIP = "morainet:cluster:membership"
 CHANNEL_HEARTBEAT = "morainet:cluster:heartbeat"
 CHANNEL_SESSION = "morainet:cluster:session"
+MEMBER_KEY_PREFIX = "morainet:cluster:member:"
 HEARTBEAT_INTERVAL = 5  # seconds
 MEMBER_TTL = 15  # seconds before a member is considered dead
 
@@ -379,8 +383,11 @@ class AgentCluster:
             port=port,
         )
 
-        # Cluster state
-        self._members: dict[str, ClusterMember] = {}
+        # Cluster state. Self is a member from the start: the ring always
+        # includes this node, so routing a session it owns must resolve — and
+        # `members` / `online_count` are wrong if the node that reports them is
+        # missing from the map.
+        self._members: dict[str, ClusterMember] = {self._self.node_id: self._self}
         self._ring = ConsistentHashRing(virtual_nodes=virtual_nodes)
         self._router = SessionShardRouter(self._ring)
         self._running = False
@@ -418,7 +425,19 @@ class AgentCluster:
     async def join(self) -> None:
         """Join the cluster and start heartbeat."""
         self._running = True
+        # A node that left and rejoins must come back ONLINE, or every peer keeps
+        # treating it as gone and the ring keeps excluding it.
+        self._self.status = MemberStatus.ONLINE
+        self._members[self.node_id] = self._self
         await self._get_client()
+        # Beat once before announcing: a peer that joins right after this call
+        # rehydrates from the member key, which must already be there. Best
+        # effort — a transient broker error must not abort the join, the loop
+        # below retries a moment later.
+        try:
+            await self._heartbeat()
+        except Exception as exc:  # noqa: BLE001 - retried by the heartbeat loop
+            logger.warning("initial heartbeat failed on %s: %s", self.node_id, exc)
         await self._announce("join")
         await self._rebuild_from_redis()
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
@@ -430,10 +449,19 @@ class AgentCluster:
         self._self.status = MemberStatus.OFFLINE
         await self._announce("leave")
         self._running = False
-        if self._heartbeat_task:
-            self._heartbeat_task.cancel()
-        if self._listen_task:
-            self._listen_task.cancel()
+
+        # Await the cancelled loops: without this they can still be running when
+        # the client is closed, and asyncio reports the tasks as destroyed.
+        for task in (self._heartbeat_task, self._listen_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+        self._heartbeat_task = None
+        self._listen_task = None
+
+        self._members.pop(self.node_id, None)
+        self._rebuild_ring()
         await cluster_registry.emit("member_left", {"node_id": self.node_id})
         await self._close_client()
 
@@ -475,7 +503,11 @@ class AgentCluster:
                 import redis.asyncio as aioredis
             except ImportError:
                 raise ImportError("redis package required. pip install morainet-ai[redis]") from None
-            self._client = aioredis.from_url(self._redis_url, decode_responses=True)
+            # RESP2 on purpose: redis-py 5+ defaults to RESP3 and warns on every
+            # command against servers without HELLO (Redis 6 and older).
+            self._client = aioredis.from_url(
+                self._redis_url, decode_responses=True, protocol=2
+            )
             self._pubsub = self._client.pubsub()
             await self._pubsub.subscribe(CHANNEL_MEMBERSHIP, CHANNEL_HEARTBEAT)
         return self._client
@@ -493,19 +525,52 @@ class AgentCluster:
         msg = json.dumps({"event": event, "member": self._self.to_dict()}, ensure_ascii=False)
         await client.publish(CHANNEL_MEMBERSHIP, msg)
 
+    @staticmethod
+    def _member_key(node_id: str) -> str:
+        return f"{MEMBER_KEY_PREFIX}{node_id}"
+
     async def _heartbeat(self) -> None:
         client = await self._get_client()
         self._self.last_heartbeat = time.time()
         msg = json.dumps(self._self.to_dict(), ensure_ascii=False)
+        # Persist as well as publish. Pub/sub only reaches nodes that are already
+        # listening, so without the key a node joining later sees an empty
+        # cluster and computes a different ring than its peers.
+        await client.setex(self._member_key(self.node_id), MEMBER_TTL, msg)
         await client.publish(CHANNEL_HEARTBEAT, msg)
 
     async def _heartbeat_loop(self) -> None:
         while self._running:
             try:
                 await self._heartbeat()
-            except Exception:
-                pass
+                await self._reap_dead_members()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a flaky broker must not kill the node
+                logger.warning("cluster heartbeat failed on %s: %s", self.node_id, exc)
             await asyncio.sleep(HEARTBEAT_INTERVAL)
+
+    async def _reap_dead_members(self) -> None:
+        """Drop peers that stopped heartbeating recently.
+
+        `MEMBER_TTL` was defined and never used, so a crashed peer stayed ONLINE
+        forever: it kept its place in every ring and `online_count` kept counting
+        it. Sessions routed to it then failed with no explanation.
+        """
+        cutoff = time.time() - MEMBER_TTL
+        dead = [
+            node_id
+            for node_id, member in self._members.items()
+            if node_id != self.node_id and member.last_heartbeat < cutoff
+        ]
+        if not dead:
+            return
+        for node_id in dead:
+            self._members.pop(node_id, None)
+        self._rebuild_ring()
+        for node_id in dead:
+            logger.warning("cluster member %s timed out; removed from ring", node_id)
+            await cluster_registry.emit("member_left", {"node_id": node_id})
 
     async def _listen_loop(self) -> None:
         while self._running:
@@ -551,22 +616,30 @@ class AgentCluster:
     def _rebuild_ring(self) -> None:
         active = {mid: m.weight for mid, m in self._members.items()
                   if m.status == MemberStatus.ONLINE}
-        # Always include self
-        active[self.node_id] = self._self.weight
+        # Keep self in the ring while it is a member — a node that has left must
+        # drop out too, or its ring disagrees with the peers' rings.
+        if self.node_id in self._members:
+            active[self.node_id] = self._self.weight
         self._ring._members = active
         self._ring._rebuild()
 
     async def _rebuild_from_redis(self) -> None:
-        """Scan Redis for existing heartbeat data to rehydrate cluster state."""
+        """Rehydrate cluster state from the heartbeats of running peers.
+
+        Best effort: a broker hiccup leaves this node with only itself, which is
+        the same state a fresh cluster starts in.
+        """
         try:
             client = await self._get_client()
-            keys = await client.keys("morainet:cluster:member:*")
-            for key in keys:
+            # SCAN, not KEYS: a full keyspace sweep blocks the broker for every
+            # other client on it.
+            async for key in client.scan_iter(match=f"{MEMBER_KEY_PREFIX}*", count=200):
                 raw = await client.get(key)
-                if raw:
-                    member = ClusterMember.from_dict(json.loads(raw))
-                    if member.node_id != self.node_id:
-                        self._members[member.node_id] = member
+                if not raw:
+                    continue
+                member = ClusterMember.from_dict(json.loads(raw))
+                if member.node_id != self.node_id:
+                    self._members[member.node_id] = member
             self._rebuild_ring()
-        except Exception:
-            pass  # best-effort
+        except Exception as exc:  # noqa: BLE001 - best effort, see docstring
+            logger.warning("cluster rehydrate failed on %s: %s", self.node_id, exc)

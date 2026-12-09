@@ -25,6 +25,16 @@
 
 ### 修复
 
+- **`AgentCluster` 四个缺陷（覆盖率 70% → 98%）**，集群成员关系此前基本不成立：
+  - **节点不把自己算作成员**：环里始终包含自己，但 `_members` 里没有自己，于是「哈希到自己」的会话 `route_session()` 返回 `None`、`acquire_session()` 永远拿不到槽位。开箱即用的分布式会话路由，有 1/N 的会话在本地不可用。
+  - **心跳只 publish、不落库**：`_rebuild_from_redis()` 读 `morainet:cluster:member:*`，但**没有任何代码写这些 key**。结果新加入的节点只能看到它之后加入的节点 —— 先启动的节点对它是不可见的，两个节点算出不同的环，同一个 trace 路由到不同机器（脑裂）。现在心跳同时 `SETEX` 成员 key（TTL 15s），新节点从 Redis 重建成员表；顺带把 `KEYS` 换成 `SCAN`。
+  - **`MEMBER_TTL` 定义了却从没用**：没有失效检测，崩溃的节点永远停在 ONLINE、永远占着环里的位置，路由到它的会话无声失败。补上 `_reap_dead_members()`，由心跳循环定期清理并重建环、发出 `member_left` 事件。
+  - **`leave()` 不等待被取消的任务**，且离开后仍留在自己的环里（`_rebuild_ring` 无条件塞入自己）。现在会 `await` 收尾、把自己从成员表和环里移除；`join()` 也会把状态恢复成 ONLINE，支持「离开—重新加入」。
+  - 心跳循环原先 `except Exception: pass`，broker 挂掉时节点会静默停止心跳却仍自称在线；改为记日志。客户端也显式请求 `protocol=2`。
+- 新增 `tests/test_cluster.py`（22 个用例）：用 `fakeredis` 让两个节点共享一个 broker，真实跑通加入、成员传播、环一致性、会话路由、容量限制、离开/重新加入、失效清理与重连。
+
+### 修复
+
 - **Mermaid 导出（76% → 98%）**，五处修正：
   - **执行状态着色从未生效**：`_trace_to_status_map` 按 `Span.name`（工具描述）归因，而正确字段是 `Span.node_id`；同时把所有 tool span 一律记成 `success`，忽略 `detail` 里记录的真实状态。现在按 `node_id` 归因、按状态着色、同一节点多个 span 取最差状态。
   - **缺 `mmdc` 时抛 `FileNotFoundError` 回溯**，而不是「装 mermaid-cli」的提示；`CalledProcessError` 也把 stderr 吞了。现在统一转成带安装提示 / stderr 尾部的 `MorainetError`，且无论成功失败都清理 `.mmd` 临时文件。
