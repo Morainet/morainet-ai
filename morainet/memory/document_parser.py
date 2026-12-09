@@ -11,6 +11,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 
@@ -65,6 +66,22 @@ class TextChunker:
         chunk_overlap: int = 200,
         mode: str = "recursive",
     ) -> None:
+        # Overlap at or above the chunk size makes the fixed splitter's cursor
+        # stop advancing: `split()` then loops forever, which looks like a hung
+        # embedding job rather than an error. The default overlap is 200, so any
+        # chunk_size <= 200 used to hang.
+        if chunk_size <= 0:
+            raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+        if chunk_overlap < 0:
+            raise ValueError(f"chunk_overlap must not be negative, got {chunk_overlap}")
+        if chunk_overlap >= chunk_size:
+            raise ValueError(
+                f"chunk_overlap ({chunk_overlap}) must be smaller than "
+                f"chunk_size ({chunk_size})"
+            )
+        if mode not in ("fixed", "recursive"):
+            raise ValueError(f"unknown chunk mode {mode!r}; use 'fixed' or 'recursive'")
+
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.mode = mode
@@ -79,12 +96,13 @@ class TextChunker:
     def _split_fixed(self, text: str) -> list[str]:
         chunks: list[str] = []
         start = 0
+        # Belt and braces: the constructor rejects overlap >= size, but the
+        # attributes are public and a caller can still set them afterwards.
+        step = max(1, self.chunk_size - self.chunk_overlap)
         while start < len(text):
             end = min(start + self.chunk_size, len(text))
             chunks.append(text[start:end])
-            start += self.chunk_size - self.chunk_overlap
-            if start >= len(text):
-                break
+            start += step
         return chunks
 
     # -- recursive ------------------------------------------------------------
@@ -121,9 +139,14 @@ class TextChunker:
                     if merged and sub:
                         last = merged[-1]
                         first = sub[0]
-                        if len(last) < self.chunk_overlap:
-                            overlap_text = last[-self.chunk_overlap :]
-                            sub[0] = overlap_text + first
+                        # Only when the previous chunk is shorter than the overlap
+                        # AND carrying it still fits — otherwise the "overlap"
+                        # doubles the chunk size.
+                        if (
+                            len(last) < self.chunk_overlap
+                            and len(last) + len(first) <= self.chunk_size
+                        ):
+                            sub[0] = last + first
                     merged.extend(sub)
                 current = []
         if current:
@@ -146,16 +169,18 @@ class TextChunker:
                 if current_parts:
                     chunk = sep.join(current_parts)
                     chunks.append(chunk)
-                # Start new chunk, carrying overlap from end of previous
+                # Start a new chunk, carrying overlap from the end of the last one.
+                # The size limit is the contract; the overlap is a convenience, so
+                # it is dropped when it would push the chunk over the limit
+                # (a part that already fills the chunk leaves no room for it).
+                overlap = ""
                 if chunks and self.chunk_overlap > 0:
                     prev = chunks[-1]
                     if len(prev) > self.chunk_overlap:
                         overlap = prev[-self.chunk_overlap :]
-                        current_parts = [overlap, part]
-                        current_len = len(overlap) + len(sep) + len(part)
-                    else:
-                        current_parts = [part]
-                        current_len = len(part)
+                if overlap and len(overlap) + len(sep) + len(part) <= self.chunk_size:
+                    current_parts = [overlap, part]
+                    current_len = len(overlap) + len(sep) + len(part)
                 else:
                     current_parts = [part]
                     current_len = len(part)
@@ -190,7 +215,7 @@ class MarkdownParser(DocumentParser):
     """Parse Markdown files, stripping YAML front-matter."""
 
     def parse(self, path: str | Path) -> str:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
         # Strip YAML front-matter
         text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.DOTALL)
         return text.strip()
@@ -204,19 +229,25 @@ class CSVParser(DocumentParser):
         self.max_rows = max_rows
 
     def parse(self, path: str | Path) -> str:
-        with Path(path).open(encoding="utf-8", newline="") as f:
+        # utf-8-sig: a byte-order mark would otherwise become part of the first
+        # cell and, through it, of the first embedding.
+        with Path(path).open(encoding="utf-8-sig", newline="") as f:
             reader = csv.reader(f, delimiter=self.delimiter)
             rows = list(reader)
         if self.max_rows and len(rows) > self.max_rows:
             rows = rows[: self.max_rows] + [["... truncated"]]
         if not rows:
             return ""
-        # Format as pipe-style table
-        header = rows[0]
-        lines = [" | ".join(header), " | ".join("---" for _ in header)]
+        # Width comes from the widest row, not the header: exports with a title
+        # row (one cell) above the real header used to have every other column
+        # silently truncated away.
+        width = max(len(row) for row in rows)
+        lines = [
+            " | ".join(rows[0] + [""] * (width - len(rows[0]))),
+            " | ".join("---" for _ in range(width)),
+        ]
         for row in rows[1:]:
-            padded = row + [""] * (len(header) - len(row))
-            lines.append(" | ".join(padded[: len(header)]))
+            lines.append(" | ".join(row + [""] * (width - len(row))))
         return "\n".join(lines)
 
 
@@ -261,28 +292,41 @@ class WordParser(DocumentParser):
 # ---------------------------------------------------------------------------
 
 
-_PARSER_REGISTRY: dict[str, type[DocumentParser]] = {
+#: Factories, not classes: a tab-separated file needs a different `CSVParser`
+#: than a comma-separated one, and `.tsv` used to be parsed with a comma —
+#: turning every tab-separated file into a single column.
+_PARSER_REGISTRY: dict[str, Callable[[], DocumentParser]] = {
     ".md": MarkdownParser,
     ".markdown": MarkdownParser,
     ".txt": MarkdownParser,
     ".csv": CSVParser,
-    ".tsv": CSVParser,
+    ".tsv": lambda: CSVParser(delimiter="\t"),
+    # Registered up front: the parsers import their dependency lazily and raise
+    # an install hint. Registering them on demand meant an uppercase ".PDF"
+    # fell through to "no parser registered".
+    ".pdf": PDFParser,
+    ".docx": WordParser,
 }
 
 
 def _get_parser(extension: str) -> DocumentParser:
     ext = extension.lower()
-    cls = _PARSER_REGISTRY.get(ext)
-    if cls is not None:
-        return cls()
+    factory = _PARSER_REGISTRY.get(ext)
+    if factory is not None:
+        return factory()
     raise ValueError(
-        f"No parser registered for '{ext}'. Supported formats: {', '.join(sorted(_PARSER_REGISTRY))}. "
-        "PDF and Word require optional extras: morainet-ai[pdf] / morainet-ai[docx]"
+        f"No parser registered for '{ext}'. Supported formats: "
+        f"{', '.join(sorted(_PARSER_REGISTRY))} "
+        "(PDF needs morainet-ai[pdf], Word needs morainet-ai[docx])"
     )
 
 
-def register_parser(extension: str, parser_cls: type[DocumentParser]) -> None:
-    """Register a custom parser for a file extension."""
+def register_parser(extension: str, parser_cls: Callable[[], DocumentParser]) -> None:
+    """Register a custom parser for a file extension.
+
+    Accepts a parser class or any zero-argument factory, so a pre-configured
+    parser (custom delimiter, row limit) can be registered too.
+    """
     ext = extension.lower()
     if not ext.startswith("."):
         ext = f".{ext}"
@@ -316,17 +360,7 @@ class DocumentLoader:
     def load_file(self, path: str | Path) -> ParsedDocument:
         """Parse and chunk a single file."""
         path = Path(path)
-        ext = path.suffix
-        if ext in (".pdf", ".docx"):
-            # Late-register optional parsers
-            try:
-                if ext == ".pdf":
-                    _PARSER_REGISTRY.setdefault(".pdf", PDFParser)
-                elif ext == ".docx":
-                    _PARSER_REGISTRY.setdefault(".docx", WordParser)
-            except Exception:
-                pass
-
+        ext = path.suffix.lower()
         parser = _get_parser(ext)
         raw_text = parser.parse(path)
         chunks_text = self.chunker.split(raw_text)
