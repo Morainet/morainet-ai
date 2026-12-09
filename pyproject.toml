@@ -57,10 +57,10 @@ dev = [
     # tested on every run instead of only under `pytest -m live`.
     "redis>=5.0",
     "fakeredis>=2.20",
-    # Redis store: `redis` for the client, `fakeredis` so its semantics are
-    # tested on every run instead of only under `pytest -m live`.
-    "redis>=5.0",
-    "fakeredis>=2.20",
+    # The parsers import these lazily; without them installed CI skips the
+    # real PDF/docx round-trips and only ever tests the ImportError branch.
+    "pypdf>=4.0",
+    "python-docx>=1.1",
     # Pinned: ruff 0.16+ enables new default lint rules that surface 345 historical
     # findings unrelated to current changes. Keep CI and local in lockstep.
     "ruff==0.15.17",
